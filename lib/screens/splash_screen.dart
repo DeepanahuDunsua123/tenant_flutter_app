@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../services/profile_service.dart';
 import '../utils/app_colors.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -39,11 +40,22 @@ class _SplashScreenState extends State<SplashScreen>
 
     _controller.forward();
 
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        Navigator.pushReplacementNamed(context, '/onboarding');
-      }
-    });
+    Future.delayed(const Duration(seconds: 2), _openNextScreen);
+  }
+
+  /// Skips login when a saved session is still valid: verified tenants go
+  /// straight to the dashboard, others to profile verification.
+  Future<void> _openNextScreen() async {
+    String route = '/onboarding';
+    try {
+      final resumed = await ProfileService.instance
+          .resumeSession()
+          .timeout(const Duration(seconds: 10), onTimeout: () => null);
+      if (resumed != null) route = resumed;
+    } catch (_) {
+      // Fall back to the normal onboarding/login flow.
+    }
+    if (mounted) Navigator.pushReplacementNamed(context, route);
   }
 
   @override
@@ -91,7 +103,7 @@ class _SplashScreenState extends State<SplashScreen>
                   ),
                   child: Center(
                     child: Image.asset(
-                      'assets/images/splash_logo.png',
+                      'assets/images/app_icon_rounded.png',
                       width: 100,
                       height: 100,
                       errorBuilder: (context, error, stackTrace) {
@@ -106,7 +118,7 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
                 const SizedBox(height: 30),
                 Text(
-                  'TenantHub',
+                  'Rimuksh Homes',
                   style: GoogleFonts.poppins(
                     fontSize: 36,
                     fontWeight: FontWeight.bold,
@@ -116,7 +128,7 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Your Smart Tenant Companion',
+                  'Rent what feels right.',
                   style: GoogleFonts.poppins(
                     fontSize: 16,
                     color: Colors.white.withValues(alpha: 0.9),

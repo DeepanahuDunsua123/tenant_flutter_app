@@ -1,0 +1,23 @@
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/app_icon.png"
+  min_sdk_android: 21
+  remove_alpha_ios: true
+
+  # Android 8+ adaptive icon (background + monogram foreground)
+  adaptive_icon_background: "#2A455A"
+  adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"
+  adaptive_icon_foreground_inset: 0
+  # Android 13+ themed (monochrome) icon
+  adaptive_icon_monochrome: "assets/icon/app_icon_monochrome.png"
+
+  web:
+    generate: true
+    image_path: "assets/icon/app_icon.png"
+    background_color: "#2A455A"
+    theme_color: "#2A455A"
+
+  macos:
+    generate: true
+    image_path: "assets/icon/app_icon.png"

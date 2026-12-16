@@ -97,7 +97,7 @@ extension IssueStatusLabel on IssueStatus {
       case IssueStatus.underReview:
         return const Color(0xFF3B82F6);
       case IssueStatus.inProgress:
-        return const Color(0xFF6C63FF);
+        return const Color(0xFF2A455A);
       case IssueStatus.resolved:
         return const Color(0xFF10B981);
       case IssueStatus.rejected:
@@ -312,7 +312,7 @@ List<Announcement> seedAnnouncements() {
       source: AnnouncementSource.system,
       priority: AnnouncementPriority.important,
       publishedAt: DateTime(2026, 9, 10, 18, 0),
-      author: 'TenantHub System',
+      author: 'Rimuksh Homes System',
       expiryDate: '11 Sep 2026',
     ),
     Announcement(
@@ -346,7 +346,7 @@ List<Announcement> seedAnnouncements() {
       source: AnnouncementSource.system,
       priority: AnnouncementPriority.urgent,
       publishedAt: DateTime(2026, 9, 1, 7, 0),
-      author: 'TenantHub System',
+      author: 'Rimuksh Homes System',
       isRead: true,
     ),
   ];

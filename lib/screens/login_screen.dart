@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
 import '../utils/app_colors.dart';
 import 'otp_verification_screen.dart';
 
@@ -24,7 +26,7 @@ class _LoginScreenState extends State<LoginScreen> {
     return RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email);
   }
 
-  void _sendOtp() {
+  Future<void> _sendOtp() async {
     final email = _emailController.text.trim();
     if (email.isEmpty) {
       _showError('Please enter your email address');
@@ -36,19 +38,22 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     setState(() => _isLoading = true);
-
-    // Simulate sending OTP
-    Future.delayed(const Duration(seconds: 2), () {
+    try {
+      await AuthService.instance.sendOtp(email);
       if (!mounted) return;
-      setState(() => _isLoading = false);
-
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => OtpVerificationScreen(email: email),
         ),
       );
-    });
+    } on ApiException catch (e) {
+      if (mounted) _showError(e.message);
+    } catch (_) {
+      if (mounted) _showError('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   void _showError(String message) {
@@ -106,7 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: Center(
                         child: Image.asset(
-                          'assets/images/splash_logo.png',
+                          'assets/images/app_icon_rounded.png',
                           width: 60,
                           height: 60,
                           errorBuilder: (context, error, stackTrace) {

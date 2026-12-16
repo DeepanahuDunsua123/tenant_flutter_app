@@ -2,6 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/support_model.dart';
+import '../../services/announcement_service.dart';
+import '../../services/api_client.dart';
+import '../../services/issue_service.dart';
+import '../../services/session_manager.dart';
 import '../../utils/app_colors.dart';
 import '../../widgets/support_widgets.dart';
 import 'announcement_details_screen.dart';
@@ -51,9 +55,9 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
         setState(() {});
       }
     });
-    _announcements = [...seedAnnouncements()];
-    _issues = seedIssues();
-    _simulateInitialLoad();
+    _announcements = [];
+    _issues = [];
+    _loadData();
   }
 
   @override
@@ -62,22 +66,59 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
     super.dispose();
   }
 
-  void _simulateInitialLoad() {
+  Future<void> _loadData() async {
     setState(() {
       _initialLoading = true;
       _hasError = false;
     });
-    Future.delayed(const Duration(milliseconds: 700), () {
+    try {
+      final (announcements, issues) = await (
+        AnnouncementService.instance.fetchAnnouncements(),
+        IssueService.instance.fetchIssues(),
+      ).wait;
+      if (!mounted) return;
+      setState(() {
+        _announcements = announcements;
+        _issues = issues;
+        _initialLoading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        // Session expired - send the tenant back to login.
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() {
+        _initialLoading = false;
+        _hasError = true;
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.message, style: GoogleFonts.poppins()),
+            backgroundColor: AppColors.error,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _initialLoading = false;
+        _hasError = true;
       });
-    });
+    }
   }
 
-  List<Issue> get _myIssues =>
-      _issues.where((i) => i.tenantName == 'Aarav Sharma').toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  List<Issue> get _myIssues => [..._issues]
+    ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
   void _changeRole(UserRole role) {
     setState(() => _role = role);
@@ -309,14 +350,15 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
+      builder: (context) => Material(
+        color: Colors.white,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        clipBehavior: Clip.antiAlias,
         child: SafeArea(
           top: false,
+          minimum: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -348,7 +390,9 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
                 ),
               ),
               const SizedBox(height: 12),
-              for (final role in UserRole.values)
+              // Owner role is disabled in the tenant app - only Tenant view.
+              // To re-enable, restore: for (final role in UserRole.values)
+              for (final role in const [UserRole.tenant])
                 ListTile(
                   leading: Container(
                     width: 40,
@@ -461,7 +505,7 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
   }
 
   void _retryAnnouncements() {
-    _simulateInitialLoad();
+    _loadData();
   }
 
   Widget _buildTenantAnnouncements() {
@@ -493,17 +537,7 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
               ),
               const SizedBox(width: 8),
               GestureDetector(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Refresh will reload announcements', style: GoogleFonts.poppins()),
-                      backgroundColor: AppColors.primary,
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  );
-                  _simulateInitialLoad();
-                },
+                onTap: _loadData,
                 child: Container(
                   width: 40,
                   height: 40,
@@ -527,9 +561,7 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
                   subtitle: "You don't have any announcements at the moment.",
                 )
               : RefreshIndicator(
-                  onRefresh: () async {
-                    await Future.delayed(const Duration(milliseconds: 500));
-                  },
+                  onRefresh: _loadData,
                   child: ListView.builder(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -687,7 +719,7 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
   // ---------------------------------------------------------------------------
   Widget _buildIssuesTab() {
     if (_initialLoading) return _loadingState();
-    if (_hasError) return _errorState(() {});
+    if (_hasError) return _errorState(_loadData);
     if (_role == UserRole.tenant) {
       return _buildTenantIssues();
     }
@@ -790,9 +822,11 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
                 onTap: () async {
                   final result = await Navigator.push<bool>(
                     context,
-                    MaterialPageRoute(builder: (_) => const IssueHistoryScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => IssueHistoryScreen(issues: _issues),
+                    ),
                   );
-                  if (result == true && mounted) _simulateInitialLoad();
+                  if (result == true && mounted) _loadData();
                 },
                 child: Text(
                   'Full History',
@@ -988,14 +1022,15 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
+      builder: (context) => Material(
+        color: Colors.white,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        clipBehavior: Clip.antiAlias,
         child: SafeArea(
           top: false,
+          minimum: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1538,7 +1573,9 @@ class _OwnerIssueCard extends StatelessWidget {
 }
 
 class IssueHistoryScreen extends StatelessWidget {
-  const IssueHistoryScreen({super.key});
+  final List<Issue> issues;
+
+  const IssueHistoryScreen({super.key, this.issues = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -1613,8 +1650,7 @@ class IssueHistoryScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  ...seedIssues()
-                      .where((i) => i.tenantName == 'Aarav Sharma')
+                  ...issues
                       .map(
                         (issue) => Padding(
                           padding: const EdgeInsets.only(bottom: 12),
@@ -1642,6 +1678,19 @@ class IssueHistoryScreen extends StatelessWidget {
   }
 
   Widget _summaryStrip() {
+    final open = issues
+        .where((i) =>
+            i.status == IssueStatus.pendingReview ||
+            i.status == IssueStatus.underReview)
+        .length;
+    final inProgress =
+        issues.where((i) => i.status == IssueStatus.inProgress).length;
+    final resolved = issues
+        .where((i) =>
+            i.status == IssueStatus.resolved || i.status == IssueStatus.closed)
+        .length;
+    final rejected = issues.where((i) => i.status == IssueStatus.rejected).length;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1654,13 +1703,13 @@ class IssueHistoryScreen extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _summaryItem('1', 'Open'),
+          _summaryItem('$open', 'Open'),
           _summaryDivider(),
-          _summaryItem('0', 'In Progress'),
+          _summaryItem('$inProgress', 'In Progress'),
           _summaryDivider(),
-          _summaryItem('1', 'Resolved'),
+          _summaryItem('$resolved', 'Resolved'),
           _summaryDivider(),
-          _summaryItem('0', 'Rejected'),
+          _summaryItem('$rejected', 'Rejected'),
         ],
       ),
     );

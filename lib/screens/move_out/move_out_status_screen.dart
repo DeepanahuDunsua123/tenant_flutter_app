@@ -389,12 +389,17 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.textHint),
+          SizedBox(
+            width: 130,
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.textHint),
+            ),
           ),
-          const Spacer(),
-          Flexible(
+          const SizedBox(width: 10),
+          Expanded(
             child: Text(
               value,
               textAlign: TextAlign.right,

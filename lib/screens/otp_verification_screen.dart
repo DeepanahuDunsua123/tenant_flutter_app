@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lottie/lottie.dart';
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
+import '../services/profile_service.dart';
 import '../utils/app_colors.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
@@ -20,6 +23,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   final List<FocusNode> _otpFocusNodes =
       List.generate(6, (_) => FocusNode());
   bool _isLoading = false;
+  bool _resending = false;
+  String? _otpError;
   int _resendSeconds = 30;
   Timer? _resendTimer;
 
@@ -29,8 +34,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     _startResendTimer();
   }
 
-  void _startResendTimer() {
-    _resendSeconds = 30;
+  void _startResendTimer({int seconds = 60}) {
+    // Matches the server's 60s OTP cooldown (tenant-login.php / tenant-resend.php).
+    _resendSeconds = seconds;
     _resendTimer?.cancel();
     _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_resendSeconds == 0) {
@@ -55,59 +61,100 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
 
   String get _otpCode => _otpControllers.map((c) => c.text).join();
 
-  void _verifyOtp() {
-    final otp = _otpCode;
-    if (otp.length < 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Please enter the complete 6-digit OTP',
-            style: GoogleFonts.poppins(),
-          ),
-          backgroundColor: Colors.red.shade400,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
-      );
-      return;
-    }
-
-    setState(() => _isLoading = true);
-
-    // Simulate API call
-    Future.delayed(const Duration(seconds: 2), () {
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'OTP Verified Successfully!',
-            style: GoogleFonts.poppins(),
-          ),
-          backgroundColor: Colors.green.shade400,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
-      );
-
-      Navigator.pushReplacementNamed(context, '/dashboard');
-    });
-  }
-
-  void _resendOtp() {
-    _startResendTimer();
+  void _showMessage(String message, {required bool isError}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          'OTP resent to ${widget.email}',
-          style: GoogleFonts.poppins(),
-        ),
-        backgroundColor: AppColors.primary,
+        content: Text(message, style: GoogleFonts.poppins()),
+        backgroundColor: isError ? Colors.red.shade400 : Colors.green.shade400,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
+  }
+
+  Future<void> _verifyOtp() async {
+    if (_isLoading) return;
+
+    final otp = _otpCode;
+    if (otp.length < 6) {
+      _otpError = 'Please enter the complete 6-digit OTP';
+      setState(() {});
+      _showMessage(_otpError!, isError: true);
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _otpError = null;
+    });
+    try {
+      final verifyData = await AuthService.instance.verifyOtp(
+        email: widget.email,
+        otp: otp,
+      );
+      if (!mounted) return;
+
+      _showMessage('OTP Verified Successfully!', isError: false);
+      // Route straight from the verify payload: verified tenants land on
+      // the dashboard, unverified ones on the profile verification screen.
+      // Never back to /login after a successful OTP.
+      final route =
+          await ProfileService.instance.routeAfterVerify(verifyData);
+      if (!mounted) return;
+      Navigator.pushReplacementNamed(context, route);
+    } on ApiException catch (e) {
+      if (mounted) _onOtpFailed(e.message);
+    } catch (_) {
+      if (mounted) {
+        _onOtpFailed('Something went wrong. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  /// Shows the server error, clears the boxes and puts the caret back on
+  /// the first one so the tenant can retype the OTP immediately.
+  void _onOtpFailed(String message) {
+    for (final controller in _otpControllers) {
+      controller.clear();
+    }
+    setState(() => _otpError = message);
+    _showMessage(message, isError: true);
+    if (_otpFocusNodes.isNotEmpty) {
+      _otpFocusNodes[0].requestFocus();
+    }
+  }
+
+  Future<void> _resendOtp() async {
+    if (_resending) return;
+    setState(() => _resending = true);
+    try {
+      await AuthService.instance.resendOtp(widget.email);
+      if (!mounted) return;
+      _startResendTimer();
+      _showMessage(
+        'OTP resent to ${widget.email}',
+        isError: false,
+      );
+    } on ApiException catch (e) {
+      if (mounted) {
+        // 429 = server-side OTP cooldown: restart the countdown so the
+        // timer matches the real wait instead of hitting it again.
+        if (e.statusCode == 429) {
+          final match = RegExp(r'(\d+)\s*seconds?').firstMatch(e.message);
+          final wait = match != null ? int.tryParse(match.group(1)!) : null;
+          _startResendTimer(seconds: (wait != null && wait > 0) ? wait : 60);
+        }
+        _showMessage(e.message, isError: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Something went wrong. Please try again.', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _resending = false);
+    }
   }
 
   @override
@@ -314,7 +361,47 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                           );
                         }),
                       ),
-                      const SizedBox(height: 30),
+                      const SizedBox(height: 14),
+
+                      // Inline error (e.g. incorrect OTP) right under the boxes
+                      if (_otpError != null)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          margin: const EdgeInsets.only(bottom: 4),
+                          decoration: BoxDecoration(
+                            color: AppColors.error.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: AppColors.error.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                size: 17,
+                                color: AppColors.error,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _otpError!,
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.error,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 16),
 
                       // Verify Button
                       SizedBox(
@@ -366,15 +453,19 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                               ),
                             ),
                             GestureDetector(
-                              onTap: _resendSeconds == 0 ? _resendOtp : null,
+                              onTap: _resendSeconds == 0 && !_resending
+                                  ? _resendOtp
+                                  : null,
                               child: Text(
-                                _resendSeconds > 0
-                                    ? 'Resend in ${_resendSeconds}s'
-                                    : 'Resend OTP',
+                                _resending
+                                    ? 'Sending...'
+                                    : _resendSeconds > 0
+                                        ? 'Resend in ${_resendSeconds}s'
+                                        : 'Resend OTP',
                                 style: GoogleFonts.poppins(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: _resendSeconds > 0
+                                  color: _resendSeconds > 0 || _resending
                                       ? AppColors.textHint
                                       : AppColors.primary,
                                 ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tenant_flutter_application/models/move_out_model.dart';
 import 'package:tenant_flutter_application/models/support_model.dart';
 import 'package:tenant_flutter_application/screens/dashboard_screen.dart';
@@ -30,6 +31,10 @@ const _sizes = [
 ];
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   Widget host(Widget home, {Map<String, WidgetBuilder> routes = const {}}) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,

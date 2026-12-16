@@ -383,15 +383,21 @@ class _MoveOutRequestDetailScreenState extends State<MoveOutRequestDetailScreen>
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, size: 18, color: AppColors.primary),
           const SizedBox(width: 12),
-          Text(
-            label,
-            style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.textHint),
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.textHint),
+            ),
           ),
-          const Spacer(),
-          Flexible(
+          const SizedBox(width: 10),
+          Expanded(
             child: Text(
               value,
               textAlign: TextAlign.right,

@@ -6,6 +6,7 @@ import '../../utils/app_colors.dart';
 import 'payment_method_sheet.dart';
 import 'cash_payment_screen.dart';
 import 'online_payment_screen.dart';
+import 'rent_receipt_download_screen.dart';
 import 'rent_receipt_screen.dart';
 
 class RentPaymentScreen extends StatefulWidget {
@@ -149,17 +150,25 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
+          GestureDetector(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const RentReceiptDownloadScreen(),
+              ),
             ),
-            child: const Icon(
-              Icons.receipt_long_rounded,
-              size: 22,
-              color: AppColors.primary,
+            child: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.receipt_long_rounded,
+                size: 22,
+                color: AppColors.primary,
+              ),
             ),
           ),
         ],
@@ -994,7 +1003,30 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              const Icon(Icons.history_rounded, size: 20, color: AppColors.textHint),
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const RentReceiptDownloadScreen(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.download_rounded, size: 16),
+                label: Text(
+                  'Download',
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.primary,
+                  padding: EdgeInsets.zero,
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
