@@ -91,7 +91,7 @@ class _SplashScreenState extends State<SplashScreen>
                   ),
                   child: Center(
                     child: Image.asset(
-                      'assets/images/splash_logo.png',
+                      'assets/images/app_icon_rounded.png',
                       width: 100,
                       height: 100,
                       errorBuilder: (context, error, stackTrace) {
@@ -106,7 +106,7 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
                 const SizedBox(height: 30),
                 Text(
-                  'TenantHub',
+                  'Rimuksh Homes',
                   style: GoogleFonts.poppins(
                     fontSize: 36,
                     fontWeight: FontWeight.bold,
@@ -116,7 +116,7 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Your Smart Tenant Companion',
+                  'Rent what feels right.',
                   style: GoogleFonts.poppins(
                     fontSize: 16,
                     color: Colors.white.withValues(alpha: 0.9),

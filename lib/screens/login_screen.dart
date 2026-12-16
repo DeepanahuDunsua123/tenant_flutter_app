@@ -106,7 +106,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: Center(
                         child: Image.asset(
-                          'assets/images/splash_logo.png',
+                          'assets/images/app_icon_rounded.png',
                           width: 60,
                           height: 60,
                           errorBuilder: (context, error, stackTrace) {

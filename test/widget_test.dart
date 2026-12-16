@@ -11,8 +11,8 @@ void main() {
 
     await tester.pumpWidget(const MyApp());
     expect(find.byType(MaterialApp), findsOneWidget);
-    expect(find.text('TenantHub'), findsOneWidget);
-    expect(find.text('Your Smart Tenant Companion'), findsOneWidget);
+    expect(find.text('Rimuksh Homes'), findsOneWidget);
+    expect(find.text('Rent what feels right.'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 4));
     FlutterError.onError = originalHandler;

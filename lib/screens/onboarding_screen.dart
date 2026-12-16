@@ -16,7 +16,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   final List<Map<String, String>> _onboardingData = [
     {
-      'title': 'Easy Rent Payments',
+      'title': 'Easy Rent Updates',
       'subtitle': 'Track and pay your monthly rent hassle-free.',
       'description': 'Never miss a payment deadline. View your rent history, set reminders, and pay securely all in one place.',
       'icon': 'payment',

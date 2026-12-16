@@ -93,14 +93,15 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
+      builder: (context) => Material(
+        color: Colors.white,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        clipBehavior: Clip.antiAlias,
         child: SafeArea(
           top: false,
+          minimum: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

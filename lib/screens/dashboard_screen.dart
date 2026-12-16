@@ -4,10 +4,12 @@ import '../models/move_out_model.dart';
 import '../models/notification_model.dart';
 import '../models/payment_model.dart';
 import '../utils/app_colors.dart';
+import '../utils/tenant_details.dart';
 import 'move_out/move_out_status_screen.dart';
 import 'move_out/move_out_statement_screen.dart';
 import 'notifications_screen.dart';
 import 'payment/rent_payment_screen.dart';
+import 'payment/rent_receipt_download_screen.dart';
 import 'support/maintenance_support_screen.dart';
 import 'tenant_profile_screen.dart';
 
@@ -85,15 +87,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
               children: [
                 // Profile Avatar
                 Container(
-                  width: 50,
-                  height: 50,
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
+                    shape: BoxShape.rectangle,
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   child: Center(
                     child: Image.asset(
-                      'assets/images/profile_user.png',
+                      'assets/images/app_icon_rounded.png',
                       width: 40,
                       height: 40,
                       errorBuilder: (context, error, stackTrace) {
@@ -343,12 +344,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
               _leaseBadge(),
             ],
           ),
+
+          const SizedBox(height: 12),
+          _buildRoomDetailRow(
+            Icons.apartment_rounded,
+            'Building Name',
+            TenantDetails.buildingName,
+          ),
           const SizedBox(height: 20),
           _buildRoomDetailRow(
             Icons.meeting_room_rounded,
             'Room Number',
             'Room 204',
           ),
+
           const SizedBox(height: 12),
           _buildRoomDetailRow(
             Icons.location_on_outlined,
@@ -409,12 +418,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
             icon: const Icon(Icons.description_rounded, size: 20),
             label: Text(
               'View Final Settlement Statement',
-              style: GoogleFonts.poppins(fontSize: 14.5, fontWeight: FontWeight.w600),
+              style: GoogleFonts.poppins(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -423,12 +437,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
             icon: const Icon(Icons.verified_rounded, size: 19),
             label: Text(
               'View Move-Out Status',
-              style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w600),
+              style: GoogleFonts.poppins(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.primary,
               side: const BorderSide(color: AppColors.primary, width: 1.4),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
             ),
           ),
         ],
@@ -442,12 +461,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
         icon: const Icon(Icons.timeline_rounded, size: 19),
         label: Text(
           'View Move-Out Request',
-          style: GoogleFonts.poppins(fontSize: 14.5, fontWeight: FontWeight.w600),
+          style: GoogleFonts.poppins(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w600,
+          ),
         ),
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.primary,
           foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
         ),
       ),
     );
@@ -467,7 +491,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final latest = MoveOutStore.instance.currentTenantRequest ?? request;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => MoveOutStatementScreen(request: latest)),
+      MaterialPageRoute(
+        builder: (_) => MoveOutStatementScreen(request: latest),
+      ),
     );
     if (mounted) setState(() {});
   }
@@ -482,11 +508,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             color: AppColors.primary.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(10),
           ),
-          child: Icon(
-            icon,
-            size: 20,
-            color: AppColors.primary,
-          ),
+          child: Icon(icon, size: 20, color: AppColors.primary),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -613,7 +635,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildMeterStat(String label, String value, IconData icon, Color color) {
+  Widget _buildMeterStat(
+    String label,
+    String value,
+    IconData icon,
+    Color color,
+  ) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(15),
@@ -685,7 +712,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 onPressed: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const RentPaymentScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const RentPaymentScreen(),
+                    ),
                   );
                 },
                 child: Text(
@@ -710,13 +739,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 final label = isPaid
                     ? 'Paid'
                     : (payment.status == PaymentStatus.rentDue
-                        ? 'Due'
-                        : 'Pending');
+                          ? 'Due'
+                          : 'Pending');
                 final color = isPaid
                     ? AppColors.success
                     : (payment.status == PaymentStatus.rentDue
-                        ? AppColors.pending
-                        : AppColors.warning);
+                          ? AppColors.pending
+                          : AppColors.warning);
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(15),
@@ -792,6 +821,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
               },
             ),
           ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const RentReceiptDownloadScreen(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.picture_as_pdf_rounded, size: 18),
+              label: Text(
+                'Download Monthly Receipts',
+                style: GoogleFonts.poppins(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                side: const BorderSide(color: AppColors.primary, width: 1.3),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -858,7 +916,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: isSelected ? AppColors.primary.withValues(alpha: 0.1) : Colors.transparent,
+              color: isSelected
+                  ? AppColors.primary.withValues(alpha: 0.1)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(

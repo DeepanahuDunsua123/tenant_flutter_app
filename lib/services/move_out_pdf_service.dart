@@ -26,7 +26,7 @@ Future<Uint8List> buildMoveOutStatementPdf({
   final bold = pw.Font.helveticaBold();
   final italic = pw.Font.helveticaOblique();
 
-  const primary = PdfColor.fromInt(0xFF6C63FF);
+  const primary = PdfColor.fromInt(0xFF2A455A);
   const dark = PdfColor.fromInt(0xFF1A1A2E);
   const muted = PdfColor.fromInt(0xFF6B7280);
   const line = PdfColor.fromInt(0xFFE5E7EB);
@@ -44,7 +44,7 @@ Future<Uint8List> buildMoveOutStatementPdf({
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.Text(
-                  'TenantHub',
+                  'Rimuksh Homes',
                   style: pw.TextStyle(font: bold, fontSize: 22, color: primary),
                 ),
                 pw.Text(

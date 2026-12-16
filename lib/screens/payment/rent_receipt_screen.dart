@@ -1,12 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/payment_model.dart';
+import '../../services/rent_receipt_pdf_service.dart';
 import '../../utils/app_colors.dart';
 
-class RentReceiptScreen extends StatelessWidget {
+class RentReceiptScreen extends StatefulWidget {
   final PaymentRecord record;
 
   const RentReceiptScreen({super.key, required this.record});
+
+  @override
+  State<RentReceiptScreen> createState() => _RentReceiptScreenState();
+}
+
+class _RentReceiptScreenState extends State<RentReceiptScreen> {
+  bool _busy = false;
+
+  PaymentRecord get record => widget.record;
 
   @override
   Widget build(BuildContext context) {
@@ -396,6 +406,51 @@ class RentReceiptScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _downloadPdf() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await downloadRentReceiptPdf(record);
+      if (!mounted) return;
+      _showMessage('${record.monthLabel} ${record.year} receipt downloaded');
+    } catch (e, st) {
+      debugPrint('downloadPdf error: $e\n$st');
+      if (!mounted) return;
+      _showMessage('Could not download the receipt: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _sharePdf() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await shareRentReceiptPdf(record);
+    } catch (e, st) {
+      debugPrint('sharePdf error: $e\n$st');
+      if (!mounted) return;
+      _showMessage('Could not share the receipt: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _showMessage(String message, {bool isError = false}) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: GoogleFonts.poppins(fontSize: 13)),
+          backgroundColor: isError ? AppColors.error : AppColors.success,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      );
+  }
+
   Widget _buildActions(BuildContext context) {
     return Column(
       children: [
@@ -403,26 +458,26 @@ class RentReceiptScreen extends StatelessWidget {
           width: double.infinity,
           height: 54,
           child: ElevatedButton.icon(
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Receipt downloaded', style: GoogleFonts.poppins()),
-                  backgroundColor: AppColors.success,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(Icons.download_rounded, size: 20),
+            onPressed: _busy ? null : _downloadPdf,
+            icon: _busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.download_rounded, size: 20),
             label: Text(
-              'Download Receipt (PDF)',
+              _busy ? 'Preparing PDF...' : 'Download Receipt (PDF)',
               style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w600),
             ),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
+              disabledBackgroundColor: AppColors.primary.withValues(alpha: 0.6),
+              disabledForegroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
               elevation: 4,
               shadowColor: AppColors.primary.withValues(alpha: 0.3),
@@ -434,7 +489,7 @@ class RentReceiptScreen extends StatelessWidget {
           width: double.infinity,
           height: 50,
           child: OutlinedButton.icon(
-            onPressed: () => Navigator.pop(context),
+            onPressed: _busy ? null : _sharePdf,
             icon: const Icon(Icons.share_rounded, size: 19),
             label: Text(
               'Share Receipt',

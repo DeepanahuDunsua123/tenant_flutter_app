@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import '../models/move_out_model.dart';
+import '../models/payment_model.dart';
 import '../utils/app_colors.dart';
+import '../utils/tenant_details.dart';
 import 'move_out/move_out_request_screen.dart';
 import 'move_out/move_out_status_screen.dart';
 
@@ -22,6 +25,37 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
   bool _notificationsEnabled = true;
   bool _rentRemindersEnabled = true;
   bool _newsletterEnabled = false;
+
+  final ImagePicker _picker = ImagePicker();
+  String _selectedDocument = 'Aadhaar Card';
+  final List<String> _documentTypes = [
+    'Aadhaar Card',
+    'PAN Card',
+    'Driving License',
+    'Voter ID',
+  ];
+  final Map<String, Map<String, String>> _documents = {
+    'Aadhaar Card': {
+      'number': 'XXXX XXXX 4521',
+      'status': 'Verified',
+      'updatedOn': '12 Sep 2025',
+    },
+    'PAN Card': {
+      'number': 'BXTPR4521K',
+      'status': 'Verified',
+      'updatedOn': '12 Sep 2025',
+    },
+    'Driving License': {
+      'number': '\u2014',
+      'status': 'Not uploaded',
+      'updatedOn': '\u2014',
+    },
+    'Voter ID': {
+      'number': '\u2014',
+      'status': 'Not uploaded',
+      'updatedOn': '\u2014',
+    },
+  };
 
   void _showEditProfile() {
     final nameController = TextEditingController(text: _name);
@@ -69,14 +103,15 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
+      builder: (context) => Material(
+        color: Colors.white,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        clipBehavior: Clip.antiAlias,
         child: SafeArea(
           top: false,
+          minimum: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -123,7 +158,10 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Language set to $language', style: GoogleFonts.poppins()),
+            content: Text(
+              'Language set to $language',
+              style: GoogleFonts.poppins(),
+            ),
             backgroundColor: AppColors.primary,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
@@ -139,14 +177,15 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
+      builder: (context) => Material(
+        color: Colors.white,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        clipBehavior: Clip.antiAlias,
         child: SafeArea(
           top: false,
+          minimum: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -172,7 +211,10 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
               const SizedBox(height: 6),
               Text(
                 'Our team usually replies within a few hours',
-                style: GoogleFonts.poppins(fontSize: 13, color: AppColors.textSecondary),
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
               ),
               const SizedBox(height: 12),
               ListTile(
@@ -183,7 +225,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                     color: AppColors.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.call_rounded, color: AppColors.primary, size: 22),
+                  child: const Icon(
+                    Icons.call_rounded,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
                 ),
                 title: Text(
                   'Call Property Admin',
@@ -195,15 +241,26 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 ),
                 subtitle: Text(
                   '+91 98765 43210',
-                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.textSecondary),
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textHint),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textHint,
+                ),
                 onTap: () {
-                  Clipboard.setData(const ClipboardData(text: '+91 98765 43210'));
+                  Clipboard.setData(
+                    const ClipboardData(text: '+91 98765 43210'),
+                  );
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Number copied', style: GoogleFonts.poppins()),
+                      content: Text(
+                        'Number copied',
+                        style: GoogleFonts.poppins(),
+                      ),
                       backgroundColor: AppColors.success,
                       behavior: SnackBarBehavior.floating,
                       shape: RoundedRectangleBorder(
@@ -221,7 +278,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                     color: AppColors.warning.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.chat_bubble_outline_rounded, color: AppColors.warning, size: 22),
+                  child: const Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    color: AppColors.warning,
+                    size: 22,
+                  ),
                 ),
                 title: Text(
                   'Chat with Support',
@@ -233,9 +294,15 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 ),
                 subtitle: Text(
                   'Start a chat conversation',
-                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.textSecondary),
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textHint),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textHint,
+                ),
                 onTap: () {
                   Navigator.pop(context);
                 },
@@ -248,7 +315,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                     color: AppColors.success.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.mail_outline_rounded, color: AppColors.success, size: 22),
+                  child: const Icon(
+                    Icons.mail_outline_rounded,
+                    color: AppColors.success,
+                    size: 22,
+                  ),
                 ),
                 title: Text(
                   'Email Admin',
@@ -260,15 +331,26 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 ),
                 subtitle: Text(
                   'admin@residenest.com',
-                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.textSecondary),
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textHint),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textHint,
+                ),
                 onTap: () {
-                  Clipboard.setData(const ClipboardData(text: 'admin@residenest.com'));
+                  Clipboard.setData(
+                    const ClipboardData(text: 'admin@residenest.com'),
+                  );
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Email copied', style: GoogleFonts.poppins()),
+                      content: Text(
+                        'Email copied',
+                        style: GoogleFonts.poppins(),
+                      ),
                       backgroundColor: AppColors.success,
                       behavior: SnackBarBehavior.floating,
                       shape: RoundedRectangleBorder(
@@ -337,7 +419,10 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             _buildHeader(),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 16,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -346,6 +431,8 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                     _buildStatsRow(),
                     const SizedBox(height: 16),
                     _buildPersonalInfo(),
+                    const SizedBox(height: 16),
+                    _buildDocuments(),
                     const SizedBox(height: 16),
                     _buildHomeInfo(),
                     const SizedBox(height: 16),
@@ -478,7 +565,10 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                       onTap: () {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text('Photo editor coming soon', style: GoogleFonts.poppins()),
+                            content: Text(
+                              'Photo editor coming soon',
+                              style: GoogleFonts.poppins(),
+                            ),
                             backgroundColor: AppColors.textSecondary,
                             behavior: SnackBarBehavior.floating,
                             shape: RoundedRectangleBorder(
@@ -568,7 +658,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             ),
             child: Row(
               children: [
-                const Icon(Icons.home_work_rounded, size: 16, color: Colors.white),
+                const Icon(
+                  Icons.home_work_rounded,
+                  size: 16,
+                  color: Colors.white,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -585,7 +679,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.edit_rounded, size: 14, color: Colors.white),
+                      const Icon(
+                        Icons.edit_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         'Edit',
@@ -646,8 +744,8 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 label == 'Rent Room'
                     ? Icons.meeting_room_rounded
                     : (label == 'Total Paid'
-                        ? Icons.payments_rounded
-                        : Icons.event_available_rounded),
+                          ? Icons.payments_rounded
+                          : Icons.event_available_rounded),
                 size: 18,
                 color: color,
               ),
@@ -694,11 +792,351 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
           _infoRow(Icons.badge_rounded, 'Full Name', _name),
           _infoRow(Icons.mail_outline_rounded, 'Email Address', _email),
           _infoRow(Icons.phone_outlined, 'Mobile Number', _phone),
-          _infoRow(Icons.emergency_rounded, 'Emergency Contact', _emergencyContact),
+          _infoRow(
+            Icons.emergency_rounded,
+            'Emergency Contact',
+            _emergencyContact,
+          ),
           _infoRow(Icons.cake_outlined, 'Date of Birth', '12 March 1998'),
         ],
       ),
     );
+  }
+
+  Widget _buildDocuments() {
+    final doc = _documents[_selectedDocument]!;
+    final isUploaded = doc['status'] != 'Not uploaded';
+    return _sectionCard(
+      title: 'My Documents',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _selectedDocument,
+            isExpanded: true,
+            icon: const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: AppColors.primary,
+            ),
+            style: GoogleFonts.poppins(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
+            ),
+            decoration: InputDecoration(
+              prefixIcon: Icon(
+                Icons.folder_copy_outlined,
+                size: 20,
+                color: AppColors.primary,
+              ),
+              filled: true,
+              fillColor: AppColors.background,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 14,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(13),
+                borderSide: const BorderSide(
+                  color: AppColors.border,
+                  width: 1.2,
+                ),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(13),
+                borderSide: const BorderSide(
+                  color: AppColors.border,
+                  width: 1.2,
+                ),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(13),
+                borderSide: const BorderSide(
+                  color: AppColors.primary,
+                  width: 1.6,
+                ),
+              ),
+            ),
+            items: _documentTypes
+                .map(
+                  (type) => DropdownMenuItem(
+                    value: type,
+                    child: Text(
+                      type,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                )
+                .toList(),
+            onChanged: (value) {
+              if (value != null) setState(() => _selectedDocument = value);
+            },
+          ),
+          const SizedBox(height: 14),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              children: [
+                _docRow('Document Number', doc['number']!),
+                const SizedBox(height: 8),
+                _docRow('Last Updated', doc['updatedOn']!),
+                const SizedBox(height: 8),
+                _docRow(
+                  'Status',
+                  '',
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (isUploaded
+                              ? AppColors.success
+                              : AppColors.textHint)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      doc['status']!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: isUploaded
+                            ? AppColors.success
+                            : AppColors.textHint,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: OutlinedButton.icon(
+              onPressed: _updateDocument,
+              icon: const Icon(Icons.upload_rounded, size: 19),
+              label: Text(
+                isUploaded ? 'Update $_selectedDocument' : 'Upload $_selectedDocument',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.poppins(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                side: const BorderSide(color: AppColors.primary, width: 1.4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(13),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _docRow(String label, String value, {Widget? trailing}) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: GoogleFonts.poppins(
+              fontSize: 12.5,
+              color: AppColors.textHint,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        if (trailing != null)
+          trailing
+        else
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: GoogleFonts.poppins(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _updateDocument() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Material(
+        color: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Update $_selectedDocument',
+                style: GoogleFonts.poppins(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Choose a source to upload the document',
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.photo_library_rounded,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
+                ),
+                title: Text(
+                  'Choose from Gallery',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textHint,
+                ),
+                onTap: () => Navigator.pop(context, ImageSource.gallery),
+              ),
+              ListTile(
+                leading: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: AppColors.success.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.photo_camera_rounded,
+                    color: AppColors.success,
+                    size: 22,
+                  ),
+                ),
+                title: Text(
+                  'Take a Photo',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textHint,
+                ),
+                onTap: () => Navigator.pop(context, ImageSource.camera),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null) return;
+    try {
+      final file = await _picker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 1400,
+      );
+      if (file == null || !mounted) return;
+      setState(() {
+        _documents[_selectedDocument] = {
+          'number': _documents[_selectedDocument]!['number']!,
+          'status': 'Pending Verification',
+          'updatedOn': formatDateLabel(DateTime.now()),
+        };
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              '$_selectedDocument updated. Verification pending.',
+              style: GoogleFonts.poppins(fontSize: 13),
+            ),
+            backgroundColor: AppColors.success,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Unable to update the document',
+                style: GoogleFonts.poppins(fontSize: 13),
+              ),
+              backgroundColor: AppColors.error,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          );
+      }
+    }
   }
 
   Widget _buildHomeInfo() {
@@ -707,11 +1145,29 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
       title: 'Property & Lease',
       child: Column(
         children: [
+          _infoRow(
+            Icons.apartment_rounded,
+            'Building Name',
+            TenantDetails.buildingName,
+          ),
           _infoRow(Icons.meeting_room_rounded, 'Room Number', 'Room 204'),
-          _infoRow(Icons.location_on_outlined, 'Property Address', '123 Main Street, Apt 204'),
-          _infoRow(Icons.calendar_month_rounded, 'Lease Period', 'Sep 2025 \u2013 Aug 2026'),
+
+          _infoRow(
+            Icons.location_on_outlined,
+            'Property Address',
+            TenantDetails.propertyAddress,
+          ),
+          _infoRow(
+            Icons.calendar_month_rounded,
+            'Lease Period',
+            'Sep 2025 \u2013 Aug 2026',
+          ),
           _infoRow(Icons.payments_rounded, 'Monthly Rent', '\u20B912,000'),
-          _infoRow(Icons.policy_rounded, 'Security Deposit', '\u20B924,000 \u2022 Refundable'),
+          _infoRow(
+            Icons.policy_rounded,
+            'Security Deposit',
+            '\u20B924,000 \u2022 Refundable',
+          ),
           const Divider(color: AppColors.divider, height: 1),
           _linkRow(
             Icons.logout_rounded,
@@ -731,8 +1187,9 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            request == null ? const MoveOutRequestScreen() : MoveOutStatusScreen(request: request),
+        builder: (_) => request == null
+            ? const MoveOutRequestScreen()
+            : MoveOutStatusScreen(request: request),
       ),
     );
     if (mounted) setState(() {});
@@ -787,7 +1244,12 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
       title: 'Help & Support',
       child: Column(
         children: [
-          _linkRow(Icons.help_outline_rounded, 'FAQ & Help Center', null, () => _showComingSoon('Help Center')),
+          _linkRow(
+            Icons.help_outline_rounded,
+            'FAQ & Help Center',
+            null,
+            () => _showComingSoon('Help Center'),
+          ),
           _linkRow(
             Icons.support_agent_rounded,
             'Contact Support',
@@ -806,7 +1268,12 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             null,
             () => _showComingSoon('Privacy Policy'),
           ),
-          _linkRow(Icons.info_outline_rounded, 'App Version', 'v1.0.0 (1)', () {}),
+          _linkRow(
+            Icons.info_outline_rounded,
+            'App Version',
+            'v1.0.0 (1)',
+            () {},
+          ),
         ],
       ),
     );
@@ -821,15 +1288,17 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
         icon: const Icon(Icons.logout_rounded, size: 20),
         label: Text(
           'Logout',
-          style: GoogleFonts.poppins(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
+          style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w600),
         ),
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.error,
-          side: BorderSide(color: AppColors.error.withValues(alpha: 0.5), width: 1.4),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          side: BorderSide(
+            color: AppColors.error.withValues(alpha: 0.5),
+            width: 1.4,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           backgroundColor: AppColors.error.withValues(alpha: 0.05),
         ),
       ),
@@ -1029,7 +1498,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: AppColors.textHint, size: 20),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textHint,
+              size: 20,
+            ),
           ],
         ),
       ),
@@ -1039,7 +1512,10 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
   void _showComingSoon(String feature) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('$feature \u2014 coming soon', style: GoogleFonts.poppins()),
+        content: Text(
+          '$feature \u2014 coming soon',
+          style: GoogleFonts.poppins(),
+        ),
         backgroundColor: AppColors.textSecondary,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1081,7 +1557,9 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     if (value == null || value.trim().isEmpty) {
       return 'Email is required';
     }
-    final valid = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value.trim());
+    final valid = RegExp(
+      r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$',
+    ).hasMatch(value.trim());
     if (!valid) {
       return 'Enter a valid email address';
     }
@@ -1128,11 +1606,19 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
             color: AppColors.textPrimary,
           ),
           decoration: InputDecoration(
-            hintStyle: GoogleFonts.poppins(fontSize: 13.5, color: AppColors.textHint),
-            prefixIcon: icon == null ? null : Icon(icon, size: 20, color: AppColors.textHint),
+            hintStyle: GoogleFonts.poppins(
+              fontSize: 13.5,
+              color: AppColors.textHint,
+            ),
+            prefixIcon: icon == null
+                ? null
+                : Icon(icon, size: 20, color: AppColors.textHint),
             filled: true,
             fillColor: AppColors.background,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 15,
+            ),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(13),
               borderSide: const BorderSide(color: AppColors.border, width: 1.2),
@@ -1143,7 +1629,10 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(13),
-              borderSide: const BorderSide(color: AppColors.primary, width: 1.6),
+              borderSide: const BorderSide(
+                color: AppColors.primary,
+                width: 1.6,
+              ),
             ),
           ),
         ),
