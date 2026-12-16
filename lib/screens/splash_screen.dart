@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../services/profile_service.dart';
 import '../utils/app_colors.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -39,11 +40,22 @@ class _SplashScreenState extends State<SplashScreen>
 
     _controller.forward();
 
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        Navigator.pushReplacementNamed(context, '/onboarding');
-      }
-    });
+    Future.delayed(const Duration(seconds: 2), _openNextScreen);
+  }
+
+  /// Skips login when a saved session is still valid: verified tenants go
+  /// straight to the dashboard, others to profile verification.
+  Future<void> _openNextScreen() async {
+    String route = '/onboarding';
+    try {
+      final resumed = await ProfileService.instance
+          .resumeSession()
+          .timeout(const Duration(seconds: 10), onTimeout: () => null);
+      if (resumed != null) route = resumed;
+    } catch (_) {
+      // Fall back to the normal onboarding/login flow.
+    }
+    if (mounted) Navigator.pushReplacementNamed(context, route);
   }
 
   @override

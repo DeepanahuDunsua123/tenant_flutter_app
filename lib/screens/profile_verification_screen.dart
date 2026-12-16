@@ -5,6 +5,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 
+import '../services/api_client.dart';
+import '../services/profile_service.dart';
 import '../utils/app_colors.dart';
 
 class ProfileVerificationScreen extends StatefulWidget {
@@ -23,8 +25,18 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
     'Driving License',
   ];
 
+  /// Values accepted by tenant-profile.php (`id_proof_type`).
+  static const Map<String, String> _documentTypeKeys = {
+    'Aadhaar Card': 'aadhar',
+    'PAN Card': 'pan',
+    'Voter ID': 'voter_id',
+    'Driving License': 'driving_license',
+  };
+
   final ImagePicker _picker = ImagePicker();
   final PageController _pageController = PageController();
+  final TextEditingController _documentNumberController =
+      TextEditingController();
   int _currentPage = 0;
   String? _documentType;
   XFile? _document;
@@ -34,6 +46,7 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
   @override
   void dispose() {
     _pageController.dispose();
+    _documentNumberController.dispose();
     super.dispose();
   }
 
@@ -54,8 +67,10 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
     try {
       final file = await _picker.pickImage(
         source: source,
-        imageQuality: 85,
-        maxWidth: 1600,
+        // Kept small so the multipart upload finishes well within the
+        // server's limits (5MB per file) and the network timeout.
+        imageQuality: 75,
+        maxWidth: 1280,
       );
       if (file != null && mounted) setState(() => _document = file);
     } catch (_) {
@@ -115,8 +130,8 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
       final file = await _picker.pickImage(
         source: ImageSource.camera,
         preferredCameraDevice: CameraDevice.front,
-        imageQuality: 85,
-        maxWidth: 1000,
+        imageQuality: 75,
+        maxWidth: 900,
       );
       if (file != null && mounted) setState(() => _selfie = file);
     } catch (_) {
@@ -124,10 +139,13 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
     }
   }
 
-  void _next() {
+  Future<void> _next() async {
     if (_currentPage == 0) {
       if (_documentType == null) {
         return _toast('Please select a document type', AppColors.error);
+      }
+      if (_documentNumberController.text.trim().isEmpty) {
+        return _toast('Please enter your document number', AppColors.error);
       }
       if (_document == null) {
         return _toast('Please upload your document photo', AppColors.error);
@@ -142,16 +160,55 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
     if (_selfie == null) {
       return _toast('Please take a selfie to continue', AppColors.error);
     }
+    if (_isLoading) return;
+
+    // Guard before uploading: the server rejects files over 5MB, and an
+    // oversized body can also break the connection mid-request.
+    try {
+      final docBytes = await File(_document!.path).length();
+      final selfieBytes = await File(_selfie!.path).length();
+      if (docBytes > 5 * 1024 * 1024) {
+        return _toast('ID photo must be 5MB or smaller', AppColors.error);
+      }
+      if (selfieBytes > 5 * 1024 * 1024) {
+        return _toast('Selfie must be 5MB or smaller', AppColors.error);
+      }
+    } catch (_) {
+      // If the size cannot be read, let the server validate instead.
+    }
 
     setState(() => _isLoading = true);
-
-    // Simulate verification API call
-    Future.delayed(const Duration(seconds: 2), () {
+    try {
+      await ProfileService.instance.verifyProfile(
+        idProofType: _documentTypeKeys[_documentType] ?? 'aadhar',
+        idProofNumber: _documentNumberController.text.trim(),
+        idProofImagePath: _document!.path,
+        selfiePath: _selfie!.path,
+      );
       if (!mounted) return;
-      setState(() => _isLoading = false);
       _toast('Profile verified successfully!', AppColors.success);
       Navigator.pushReplacementNamed(context, '/dashboard');
-    });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      // Already verified before (upload is one-time only): treat it as
+      // success and continue to the dashboard instead of dead-ending.
+      if (e.statusCode == 409 ||
+          e.message.toLowerCase().contains('already')) {
+        _toast('Profile already verified!', AppColors.success);
+        Navigator.pushReplacementNamed(context, '/dashboard');
+        return;
+      }
+      _toast(e.message, AppColors.error);
+    } catch (_) {
+      if (mounted) {
+        _toast(
+          'Profile verification failed. Please check your connection and try again.',
+          AppColors.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   @override
@@ -236,13 +293,26 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
                     shadowColor: AppColors.primary.withValues(alpha: 0.3),
                   ),
                   child: _isLoading
-                      ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2.5,
-                          ),
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2.5,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              'Please wait...',
+                              style: GoogleFonts.poppins(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         )
                       : Text(
                           _currentPage == 0 ? 'Next' : 'Verify Profile',
@@ -320,6 +390,43 @@ class _ProfileVerificationScreenState extends State<ProfileVerificationScreen> {
                 onSelected: (_) => setState(() => _documentType = type),
               );
             }).toList(),
+          ),
+          const SizedBox(height: 16),
+
+          // Document number (required by the API)
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: AppColors.border, width: 1),
+            ),
+            child: TextField(
+              controller: _documentNumberController,
+              textCapitalization: TextCapitalization.characters,
+              style: GoogleFonts.poppins(
+                fontSize: 15,
+                color: AppColors.textPrimary,
+              ),
+              decoration: InputDecoration(
+                hintText: _documentType == 'PAN Card'
+                    ? 'e.g. ABCDE1234F'
+                    : 'Document number',
+                hintStyle: GoogleFonts.poppins(
+                  color: AppColors.textHint,
+                  fontSize: 14,
+                ),
+                prefixIcon: const Icon(
+                  Icons.pin_rounded,
+                  color: AppColors.textHint,
+                  size: 22,
+                ),
+                border: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 16,
+                ),
+              ),
+            ),
           ),
           const SizedBox(height: 16),
           Semantics(

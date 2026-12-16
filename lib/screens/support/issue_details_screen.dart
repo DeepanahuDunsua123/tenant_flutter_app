@@ -550,6 +550,16 @@ class _IssueDetailsScreenState extends State<IssueDetailsScreen> {
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) => _imageFallback(),
       );
+    } else if (path.startsWith('http://') || path.startsWith('https://')) {
+      // The API returns absolute photo URLs
+      // (issuePhotoUrl(..., absolute: true)), e.g.
+      // https://thinksdigital.in/tenant/uploads/tickets/xyz.jpg —
+      // Image.file() can never load those, so use the network loader.
+      image = Image.network(
+        path,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => _imageFallback(),
+      );
     } else {
       image = Image.file(
         File(path),

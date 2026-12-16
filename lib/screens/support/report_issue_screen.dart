@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../models/support_model.dart';
+import '../../services/api_client.dart';
+import '../../services/issue_service.dart';
 import '../../utils/app_colors.dart';
 import '../../widgets/support_widgets.dart';
 
@@ -25,6 +27,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   IssuePriority _priority = IssuePriority.medium;
   bool _submitting = false;
   bool _submitted = false;
+  Issue? _createdIssue;
 
   @override
   void initState() {
@@ -142,22 +145,44 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
     }
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     if (_messageController.text.trim().length < 5) {
       _toast('Please describe your issue in a little more detail', AppColors.error);
       return;
     }
+    if (_submitting) return;
     FocusScope.of(context).unfocus();
     setState(() => _submitting = true);
 
-    Future.delayed(const Duration(seconds: 2), () {
+    try {
+      final issue = await IssueService.instance.reportIssue(
+        message: _messageController.text.trim(),
+        category: _category,
+        priority: _priority,
+        location: _locationController.text.trim(),
+        photoPaths: _photos,
+      );
       if (!mounted) return;
       setState(() {
         _submitting = false;
         _submitted = true;
+        _createdIssue = issue;
       });
-    });
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() => _submitting = false);
+        _toast(e.message, AppColors.error);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _submitting = false);
+        _toast(
+          'Could not report the issue. Please check your connection and try again.',
+          AppColors.error,
+        );
+      }
+    }
   }
 
   Issue _buildIssue() {
@@ -187,7 +212,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   }
 
   void _done() {
-    Navigator.pop(context, _buildIssue());
+    Navigator.pop(context, _createdIssue ?? _buildIssue());
   }
 
   @override
