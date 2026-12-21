@@ -14,15 +14,23 @@ dynamic pickValue(Map<String, dynamic> map, List<String> keys) {
 }
 
 /// Returns the first non-empty string for [keys].
+/// Treats the string "0" as empty/missing, since the API uses "0" as a
+/// placeholder when no actual value is available.
 String pickString(
   Map<String, dynamic> map,
   List<String> keys, {
   String fallback = '',
 }) {
-  final value = pickValue(map, keys);
-  if (value == null) return fallback;
-  final text = value is String ? value : value.toString();
-  return text.trim().isEmpty ? fallback : text;
+  for (final key in keys) {
+    final value = map[key];
+    if (value is! String) continue;
+
+    final trimmedValue = value.trim();
+    // Treat "0" as empty, since the API uses "0" as a placeholder.
+    if (trimmedValue.isEmpty || trimmedValue == '0') continue;
+    return value;
+  }
+  return fallback;
 }
 
 /// Parses a date from the first matching key.
@@ -34,6 +42,25 @@ DateTime? pickDateTime(Map<String, dynamic> map, List<String> keys) {
   if (text.isEmpty) return null;
   return DateTime.tryParse(text) ??
       DateTime.tryParse(text.replaceFirst(' ', 'T'));
+}
+
+/// Reads a number from the first matching key.
+double? pickDouble(Map<String, dynamic> map, List<String> keys) {
+  final value = pickValue(map, keys);
+  if (value == null) return null;
+  if (value is num) return value.toDouble();
+  return double.tryParse(value.toString().trim());
+}
+
+/// Reads an integer from the first matching key.
+int? pickInt(Map<String, dynamic> map, List<String> keys) {
+  final value = pickValue(map, keys);
+  if (value == null) return null;
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  final text = value.toString().trim();
+  return int.tryParse(text) ??
+      int.tryParse(text.replaceAll(RegExp(r'[^0-9-]'), ''));
 }
 
 /// Reads a boolean-ish flag from the first matching key.
