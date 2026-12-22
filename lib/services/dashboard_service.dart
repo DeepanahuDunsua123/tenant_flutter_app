@@ -64,6 +64,7 @@ String? resolveDashboardMeterImageUrl(
     'meter_image_url_full',
     'meter_image_url_absolute',
     'image_url',
+    'meter_image_absolute',
   ])
       .trim();
   final parsedServerUrl = Uri.tryParse(serverUrl);
@@ -79,6 +80,7 @@ String? resolveDashboardMeterImageUrl(
     'image_path',
     'image_filename',
     'photo_path',
+    'meter_photo',
   ])
       .trim();
   final imagePath = storedPath.isNotEmpty ? storedPath : serverUrl;
@@ -93,10 +95,17 @@ String? resolveDashboardMeterImageUrl(
   }
 
   // Build a relative path under the tenant assets directory
+  // If the path already contains '/', treat it as a relative path within the assets
   final relativePath = normalizedPath.contains('/')
       ? normalizedPath
       : 'assets/images/meter/$normalizedPath';
-  return Uri.parse(baseUrl).resolve(relativePath).toString();
+  final resolved = Uri.parse(baseUrl).resolve(relativePath);
+  // Return the resolved URL, or null if it resolves to an invalid origin
+  if (resolved.scheme == 'http' || resolved.scheme == 'https') {
+    return resolved.toString();
+  }
+  // Fallback: return the relative path as-is for the UI to handle
+  return relativePath;
 }
 
 /// Everything returned by `GET tenant-dashboard.php`.
