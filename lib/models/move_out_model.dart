@@ -102,6 +102,7 @@ class MoveOutRequest {
   final String id;
   final String tenantName;
   final String tenantPhone;
+  final String? buildingName;
   final String roomNumber;
   final String propertyAddress;
   final double monthlyRent;
@@ -110,6 +111,9 @@ class MoveOutRequest {
   final String reason;
   final int noticePeriodDays;
   final DateTime submittedAt;
+  final RoomStatus? roomStatus;
+  final Settlement? settlement;
+  final int? apiStayDurationMonths;
 
   MoveOutStatus status;
   DateTime? decidedAt;
@@ -124,6 +128,7 @@ class MoveOutRequest {
     required this.id,
     required this.tenantName,
     required this.tenantPhone,
+    this.buildingName,
     required this.roomNumber,
     required this.propertyAddress,
     required this.monthlyRent,
@@ -134,6 +139,9 @@ class MoveOutRequest {
     required this.submittedAt,
     required this.status,
     required this.timeline,
+    this.roomStatus,
+    this.settlement,
+    this.apiStayDurationMonths,
     this.decidedAt,
     this.rejectedBy,
     this.rejectionReason,
@@ -143,6 +151,9 @@ class MoveOutRequest {
   });
 
   int get stayDurationMonths {
+    if (apiStayDurationMonths != null && apiStayDurationMonths! > 0) {
+      return apiStayDurationMonths!;
+    }
     final months =
         (releasedDate ?? moveInDate).difference(moveInDate).inDays ~/ 30;
     return months < 1 ? 1 : months;

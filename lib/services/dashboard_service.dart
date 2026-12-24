@@ -65,8 +65,7 @@ String? resolveDashboardMeterImageUrl(
     'meter_image_url_absolute',
     'image_url',
     'meter_image_absolute',
-  ])
-      .trim();
+  ]).trim();
   final parsedServerUrl = Uri.tryParse(serverUrl);
   if (parsedServerUrl != null &&
       (parsedServerUrl.scheme == 'http' || parsedServerUrl.scheme == 'https')) {
@@ -81,8 +80,7 @@ String? resolveDashboardMeterImageUrl(
     'image_filename',
     'photo_path',
     'meter_photo',
-  ])
-      .trim();
+  ]).trim();
   final imagePath = storedPath.isNotEmpty ? storedPath : serverUrl;
   if (imagePath.isEmpty) return null;
 
@@ -308,24 +306,25 @@ class DashboardService {
     final latest = _asMap(map['latest']);
     if (latest.isEmpty) return null;
     // Read previous and current readings — try multiple possible key names
-    final prev = pickDouble(latest, [
-      'previous_reading',
-      'prev_reading',
-      'previous',
-      'prev',
-    ]) ?? 0;
-    final curr = pickDouble(latest, [
-      'current_reading',
-      'curr_reading',
-      'current',
-      'curr',
-    ]) ?? 0;
+    final prev =
+        pickDouble(latest, [
+          'previous_reading',
+          'prev_reading',
+          'previous',
+          'prev',
+        ]) ??
+        0;
+    final curr =
+        pickDouble(latest, [
+          'current_reading',
+          'curr_reading',
+          'current',
+          'curr',
+        ]) ??
+        0;
     // Read units consumed from the latest object, fallback to API-level key
-    final consumed = pickDouble(latest, [
-      'units_consumed',
-      'units',
-      'consumed',
-    ]) ?? 0;
+    final consumed =
+        pickDouble(latest, ['units_consumed', 'units', 'consumed']) ?? 0;
     // Also check the top-level dashboard map for units_consumed
     final consumedTop = pickDouble(map, ['units_consumed']) ?? 0;
     final effectiveConsumed = consumed > 0 ? consumed : consumedTop;
@@ -336,7 +335,9 @@ class DashboardService {
       unitsConsumed: effectiveConsumed,
       rate: pickDouble(latest, ['rate']) ?? 0,
       amount: pickDouble(latest, ['amount']) ?? 0,
-      meterImageUrl: resolveDashboardMeterImageUrl(latest),
+      meterImageUrl:
+          resolveDashboardMeterImageUrl(latest) ??
+          resolveDashboardMeterImageUrl(map),
       currentBillAmount:
           pickDouble(map, ['current_bill_amount']) ??
           pickDouble(latest, ['amount']) ??

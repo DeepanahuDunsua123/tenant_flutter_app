@@ -157,7 +157,9 @@ class _RentReceiptScreenState extends State<RentReceiptScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'ResideNest Rentals',
+                      record.ownerName ?? 'Rent Receipt',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(
                         fontSize: 17,
                         fontWeight: FontWeight.bold,
@@ -165,7 +167,9 @@ class _RentReceiptScreenState extends State<RentReceiptScreen> {
                       ),
                     ),
                     Text(
-                      'Rent Management Service',
+                      record.roomName ?? 'Monthly rent receipt',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(
                         fontSize: 12,
                         color: AppColors.textSecondary,
@@ -236,9 +240,10 @@ class _RentReceiptScreenState extends State<RentReceiptScreen> {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  record.receiptNumber ?? 'TH-${record.year}-204',
+                  record.receiptNumber ?? '-',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
                   style: GoogleFonts.poppins(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -257,16 +262,21 @@ class _RentReceiptScreenState extends State<RentReceiptScreen> {
             ],
           ),
           const SizedBox(height: 16),
+          _buildBreakdownSection(),
+          const SizedBox(height: 16),
           _ReceiptSection(
-            title: 'Rent Details',
+            title: 'Payment Details',
             rows: [
-              _row('Rent Month', '${record.monthLabel} ${record.year}'),
-              _row('Rent Amount', record.amountDueLabel),
               _row('Payment Date', formatDateLabel(record.paymentDate ?? record.dueDate)),
               _row('Payment Method', record.method?.label ?? '-'),
               if (record.referenceNumber != null && record.referenceNumber!.isNotEmpty)
                 _row('Transaction No.', record.referenceNumber!),
-              _row('Verified On', formatDateLabel(record.verificationDate ?? DateTime.now())),
+              _row(
+                'Verified On',
+                record.verificationDate == null
+                    ? '-'
+                    : formatDateLabel(record.verificationDate!),
+              ),
               _row('Status', 'Paid', highlight: true),
             ],
           ),
@@ -278,27 +288,60 @@ class _RentReceiptScreenState extends State<RentReceiptScreen> {
               color: AppColors.background,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Row(
+            child: Column(
               children: [
-                Flexible(
-                  child: Text(
-                    'Amount Received',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.poppins(
-                      fontSize: 14,
-                      color: AppColors.textSecondary,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Total Bill',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 13,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    Text(
+                      record.billTotalLabel,
+                      textAlign: TextAlign.right,
+                      style: GoogleFonts.poppins(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  record.paidAmountLabel,
-                  style: GoogleFonts.poppins(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.success,
-                  ),
+                const SizedBox(height: 8),
+                Container(height: 1, color: AppColors.border),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Amount Received',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      record.paidAmountLabel,
+                      textAlign: TextAlign.right,
+                      style: GoogleFonts.poppins(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.success,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -345,7 +388,9 @@ class _RentReceiptScreenState extends State<RentReceiptScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      formatDateLabel(record.verificationDate ?? DateTime.now()),
+                      record.verificationDate == null
+                          ? '-'
+                          : formatDateLabel(record.verificationDate!),
                       textAlign: TextAlign.end,
                       style: GoogleFonts.poppins(
                         fontSize: 12.5,
@@ -374,34 +419,118 @@ class _RentReceiptScreenState extends State<RentReceiptScreen> {
     );
   }
 
-  Widget _row(String label, String value, {bool highlight = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: GoogleFonts.poppins(
-                fontSize: 12.5,
-                color: AppColors.textSecondary,
-              ),
+  /// Full rent breakdown: rent + electricity meter reading (previous /
+  /// current / units consumed / rate) + maintenance + other dues + total.
+  Widget _buildBreakdownSection() {
+    final reading = record.electricityReading;
+    final total = record.billTotal;
+    final paid = record.paidAmount ?? total;
+    final balance = total - paid > 0 ? total - paid : 0.0;
+
+    return _ReceiptSection(
+      title: 'Rent Breakdown',
+      rows: [
+        _row('Rent Month', '${record.monthLabel} ${record.year}'),
+        _row('Monthly Rent', formatRupees(record.rentAmount)),
+        if (record.hasBillBreakdown) ...[
+          _row('Electricity', formatRupees(record.electricityAmount)),
+          if (reading != null) ...[
+            _row(
+              'Previous Reading',
+              '${_formatReading(reading.previousReading)} kWh',
+              indent: true,
             ),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: GoogleFonts.poppins(
-                fontSize: 12.5,
-                fontWeight: highlight ? FontWeight.w700 : FontWeight.w500,
-                color: highlight ? AppColors.success : AppColors.textPrimary,
-              ),
+            _row(
+              'Current Reading',
+              '${_formatReading(reading.currentReading)} kWh',
+              indent: true,
             ),
-          ),
+            _row(
+              'Units Consumed',
+              '${_formatReading(reading.unitsConsumed)} kWh',
+              indent: true,
+            ),
+            _row(
+              'Rate',
+              '${formatRupees(reading.rate)} / unit',
+              indent: true,
+            ),
+          ],
+          _row('Maintenance', formatRupees(record.maintenanceAmount)),
+          _row('Other Dues', formatRupees(record.otherDuesAmount)),
         ],
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Container(height: 1, color: AppColors.border),
+        ),
+        _row(
+          'Total Bill',
+          formatRupees(total),
+          bold: true,
+          valueColor: AppColors.primary,
+        ),
+        _row('Amount Paid', formatRupees(paid), highlight: true),
+        _row(
+          'Balance Due',
+          balance <= 0 ? 'Nil' : formatRupees(balance),
+          bold: balance > 0,
+          valueColor: balance <= 0 ? AppColors.success : AppColors.error,
+        ),
+      ],
+    );
+  }
+
+  String _formatReading(double value) => value.toStringAsFixed(2);
+
+  Widget _row(
+    String label,
+    String value, {
+    bool highlight = false,
+    bool bold = false,
+    bool indent = false,
+    Color? valueColor,
+  }) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        vertical: indent ? 3.5 : 5,
+        horizontal: indent ? 12 : 0,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // The value sits outside the flexible slot so it stays pinned to
+          // the right edge of every row (up to 60% width, wrapping if longer).
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: GoogleFonts.poppins(
+                    fontSize: indent ? 12 : 12.5,
+                    color: indent
+                        ? AppColors.textHint
+                        : AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+                child: Text(
+                  value,
+                  textAlign: TextAlign.right,
+                  style: GoogleFonts.poppins(
+                    fontSize: indent ? 12 : 12.5,
+                    fontWeight:
+                        highlight || bold ? FontWeight.w700 : FontWeight.w500,
+                    color: valueColor ??
+                        (highlight ? AppColors.success : AppColors.textPrimary),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

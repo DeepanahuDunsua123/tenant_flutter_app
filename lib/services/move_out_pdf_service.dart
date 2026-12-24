@@ -33,6 +33,9 @@ Future<Uint8List> buildMoveOutStatementPdf({
   const success = PdfColor.fromInt(0xFF10B981);
   const warning = PdfColor.fromInt(0xFFF59E0B);
 
+  final buildingName = request.buildingName?.trim() ?? '';
+  final statementHeader = buildingName.isEmpty ? 'Tenant Portal' : buildingName;
+
   pw.Widget header(pw.Context context) {
     return pw.Column(
       children: [
@@ -44,11 +47,11 @@ Future<Uint8List> buildMoveOutStatementPdf({
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.Text(
-                  'Rimuksh Homes',
+                  statementHeader,
                   style: pw.TextStyle(font: bold, fontSize: 22, color: primary),
                 ),
                 pw.Text(
-                  'Property Management',
+                  'Move-Out Final Settlement',
                   style: pw.TextStyle(font: base, fontSize: 9, color: muted),
                 ),
               ],
@@ -300,10 +303,11 @@ Future<Uint8List> buildMoveOutStatementPdf({
               request.tenantName,
               style: pw.TextStyle(font: base, fontSize: 9, color: muted),
             ),
-            pw.Text(
-              'Owner: Rakesh Verma',
-              style: pw.TextStyle(font: base, fontSize: 9, color: muted),
-            ),
+            if (request.resolvedBy != null && request.resolvedBy!.trim().isNotEmpty)
+              pw.Text(
+                'Resolved By: ${request.resolvedBy!.trim()}',
+                style: pw.TextStyle(font: base, fontSize: 9, color: muted),
+              ),
           ],
         ),
       ],

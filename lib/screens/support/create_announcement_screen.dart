@@ -106,7 +106,7 @@ class _CreateAnnouncementScreenState extends State<CreateAnnouncementScreen> {
       priority: _priority,
       imagePath: _imagePath,
       publishedAt: now,
-      author: 'Rakesh Verma',
+      author: _isSystem ? 'System' : 'Property Owner',
       expiryDate: _expiryDate == null
           ? null
           : '${_expiryDate!.day}/${_expiryDate!.month}/${_expiryDate!.year}',

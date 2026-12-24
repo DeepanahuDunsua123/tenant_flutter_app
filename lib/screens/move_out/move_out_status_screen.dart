@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../models/move_out_model.dart';
 import '../../models/payment_model.dart';
 import '../../models/support_model.dart';
+import '../../services/move_out_service.dart';
 import '../../utils/app_colors.dart';
 import 'move_out_request_screen.dart';
 import 'move_out_statement_screen.dart';
@@ -17,38 +18,60 @@ class MoveOutStatusScreen extends StatefulWidget {
 }
 
 class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
-  MoveOutRequest get _request => widget.request;
+  late MoveOutRequest _request;
+
+  @override
+  void initState() {
+    super.initState();
+    _request = widget.request;
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final fresh = await MoveOutService.instance.fetchRequest(widget.request.id);
+      if (!mounted) return;
+      setState(() => _request = fresh);
+    } catch (_) {
+      // Keep showing the data we already have when refresh fails.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final room = MoveOutStore.instance.roomFor(_request);
+    final roomStatus = _request.roomStatus;
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Column(
-          children: [
-            _buildHeader(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildStatusBanner(),
-                    const SizedBox(height: 16),
-                    _buildActionPanel(),
-                    const SizedBox(height: 16),
-                    _buildRequestCard(),
-                    const SizedBox(height: 16),
-                    _buildTimelineCard(),
-                    const SizedBox(height: 16),
-                    if (room != null) _buildRoomStatusCard(room),
-                    const SizedBox(height: 30),
-                  ],
+        child: RefreshIndicator(
+          color: AppColors.primary,
+          onRefresh: _refresh,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: Column(
+              children: [
+                _buildHeader(),
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildStatusBanner(),
+                      const SizedBox(height: 16),
+                      _buildActionPanel(),
+                      const SizedBox(height: 16),
+                      _buildRequestCard(),
+                      const SizedBox(height: 16),
+                      _buildTimelineCard(),
+                      const SizedBox(height: 16),
+                      if (roomStatus != null) _buildRoomStatusCard(roomStatus),
+                      const SizedBox(height: 30),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -338,10 +361,13 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
           _detailRow('Request ID', _request.id),
           _detailRow('Tenant', _request.tenantName),
           _detailRow('Room', _request.roomNumber),
+          if (_request.buildingName != null && _request.buildingName!.isNotEmpty)
+            _detailRow('Building', _request.buildingName!),
           _detailRow('Property', _request.propertyAddress),
           _detailRow('Monthly Rent', formatRupees(_request.monthlyRent)),
           _detailRow('Move-In Date', formatDateLabel(_request.moveInDate)),
           _detailRow('Requested Move-Out', formatDateLabel(_request.requestedMoveOutDate)),
+          if (_request.reason.isNotEmpty) _detailRow('Reason', _request.reason),
           if (_request.releasedDate != null)
             _detailRow('Release Date', formatDateLabel(_request.releasedDate!)),
           if (_request.rejectionReason != null) ...[
@@ -514,14 +540,14 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
     );
   }
 
-  Widget _buildRoomStatusCard(Room room) {
+  Widget _buildRoomStatusCard(RoomStatus status) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: room.status.color.withValues(alpha: 0.07),
+        color: status.color.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: room.status.color.withValues(alpha: 0.3)),
+        border: Border.all(color: status.color.withValues(alpha: 0.3)),
       ),
       child: Row(
         children: [
@@ -529,14 +555,14 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: room.status.color.withValues(alpha: 0.12),
+              color: status.color.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(
-              room.status == RoomStatus.available
+              status == RoomStatus.available
                   ? Icons.check_circle_rounded
                   : Icons.meeting_room_rounded,
-              color: room.status.color,
+              color: status.color,
               size: 23,
             ),
           ),
@@ -546,7 +572,9 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  room.roomNumber,
+                  _request.roomNumber,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.poppins(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
@@ -555,9 +583,9 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  room.status == RoomStatus.available
+                  status == RoomStatus.available
                       ? 'Room is now available for a new tenant'
-                      : 'Room status: ${room.status.label}',
+                      : 'Room status: ${status.label}',
                   style: GoogleFonts.poppins(
                     fontSize: 12.5,
                     height: 1.35,
@@ -567,6 +595,7 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
               ],
             ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
@@ -574,11 +603,11 @@ class _MoveOutStatusScreenState extends State<MoveOutStatusScreen> {
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
-              room.status.label,
+              status.label,
               style: GoogleFonts.poppins(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
-                color: room.status.color,
+                color: status.color,
               ),
             ),
           ),

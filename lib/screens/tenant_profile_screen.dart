@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/move_out_model.dart';
 import '../models/payment_model.dart';
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
+import '../services/dashboard_service.dart';
+import '../services/owner_info_service.dart';
+import '../services/profile_service.dart';
+import '../services/session_manager.dart';
+import '../utils/api_json.dart';
 import '../utils/app_colors.dart';
-import '../utils/tenant_details.dart';
 import 'move_out/move_out_request_screen.dart';
 import 'move_out/move_out_status_screen.dart';
 
@@ -17,82 +22,289 @@ class TenantProfileScreen extends StatefulWidget {
 }
 
 class _TenantProfileScreenState extends State<TenantProfileScreen> {
-  String _name = 'Aarav Sharma';
-  String _email = 'aarav.sharma@example.com';
-  String _phone = '+91 98765 43210';
-  String _emergencyContact = '+91 91234 56780';
+  bool _loading = true;
+  String? _error;
+
+  String _name = '';
+  String _email = '';
+  String _phone = '';
+  String _address = '';
+  String _emergencyContact = '';
+  String _verifyStatus = 'pending';
+  bool _isVerified = false;
+  String? _profileImageUrl;
+
+  String _roomLabel = '-';
+  String _roomShort = '-';
+  String _roomLine = '-';
+  String _buildingName = '-';
+  String _propertyAddress = '-';
+  String _leasePeriod = '-';
+  double _monthlyRent = 0;
+  double _securityDeposit = 0;
+  double _totalPaid = 0;
+  DateTime? _leaseEndDate;
+  MoveOutRequest? _moveOut;
+
+  String? _faqLink;
+  String? _termsLink;
+  String? _privacyLink;
+
+  String? _ownerName;
+  String? _ownerEmail;
+  String? _ownerMobile;
 
   bool _notificationsEnabled = true;
   bool _rentRemindersEnabled = true;
   bool _newsletterEnabled = false;
 
-  final ImagePicker _picker = ImagePicker();
-  String _selectedDocument = 'Aadhaar Card';
-  final List<String> _documentTypes = [
-    'Aadhaar Card',
-    'PAN Card',
-    'Driving License',
-    'Voter ID',
-  ];
-  final Map<String, Map<String, String>> _documents = {
-    'Aadhaar Card': {
-      'number': 'XXXX XXXX 4521',
-      'status': 'Verified',
-      'updatedOn': '12 Sep 2025',
-    },
-    'PAN Card': {
-      'number': 'BXTPR4521K',
-      'status': 'Verified',
-      'updatedOn': '12 Sep 2025',
-    },
-    'Driving License': {
-      'number': '\u2014',
-      'status': 'Not uploaded',
-      'updatedOn': '\u2014',
-    },
-    'Voter ID': {
-      'number': '\u2014',
-      'status': 'Not uploaded',
-      'updatedOn': '\u2014',
-    },
+  String? _documentImageUrl;
+  String _documentTypeLabel = 'ID Proof';
+  String _documentStatus = 'Not uploaded';
+
+  static const Map<String, String> _docTypeLabels = {
+    'aadhar': 'Aadhaar Card',
+    'aadhaar': 'Aadhaar Card',
+    'pan': 'PAN Card',
+    'driving_license': 'Driving License',
+    'voter_id': 'Voter ID',
   };
 
-  void _showEditProfile() {
-    final nameController = TextEditingController(text: _name);
-    final emailController = TextEditingController(text: _email);
-    final phoneController = TextEditingController(text: _phone);
-    final emergencyController = TextEditingController(text: _emergencyContact);
+  @override
+  void initState() {
+    super.initState();
+    _load(showSpinner: false);
+  }
 
-    showModalBottomSheet(
+  Future<void> _load({bool showSpinner = true}) async {
+    if (showSpinner && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final data = await DashboardService.instance.fetchDashboard();
+      TenantProfile? profile;
+      try {
+        profile = await ProfileService.instance.fetchProfile();
+      } on ApiException catch (e) {
+        if (e.isAuthError) rethrow;
+        profile = null;
+      } catch (_) {
+        profile = null;
+      }
+      OwnerInfo? ownerInfo;
+      try {
+        ownerInfo = await OwnerInfoService.instance.fetchOwnerInfo();
+      } catch (_) {
+        // Links are optional; keep the profile usable even if the API fails.
+        ownerInfo = null;
+      }
+      if (!mounted) return;
+      setState(() {
+        _applyDashboard(data, profile);
+        _applyOwnerLinks(ownerInfo);
+        _loading = false;
+        _error = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to load your profile. Please try again.';
+      });
+    }
+  }
+
+  void _applyDashboard(DashboardData data, TenantProfile? profile) {
+    _name = data.tenantName;
+    _email = data.tenantEmail.isEmpty ? '-' : data.tenantEmail;
+    _phone = data.tenantPhone.isEmpty ? '-' : data.tenantPhone;
+    _address = data.tenantAddress.isEmpty ? '-' : data.tenantAddress;
+    _emergencyContact = data.emergencyContact.isEmpty
+        ? '-'
+        : data.emergencyContact;
+    _verifyStatus = data.verifyStatus;
+    _isVerified = data.isVerified;
+
+    // Profile photo = selfie uploaded during verification. Prefer the
+    // dashboard value and fall back to tenant-profile.php's selfie URL.
+    _profileImageUrl =
+        resolveTenantProfileImageUrl(data.profileImageUrl) ??
+        profile?.selfieImageUrl;
+
+    _roomLabel = data.hasProperty && data.roomLabel.isNotEmpty
+        ? data.roomLabel
+        : '-';
+    _roomShort = data.roomNumber.isNotEmpty
+        ? data.roomNumber
+        : (data.hasProperty ? data.roomLabel : '-');
+    _buildingName = data.buildingName.isEmpty ? '-' : data.buildingName;
+    _propertyAddress = data.propertyAddress.isEmpty
+        ? '-'
+        : data.propertyAddress;
+    _roomLine = data.hasProperty
+        ? '$_roomLabel \u2022 $_propertyAddress'
+        : 'No active room assignment';
+    _leasePeriod = data.leasePeriodLabel.isEmpty ? '-' : data.leasePeriodLabel;
+    _monthlyRent = data.monthlyRent;
+    _securityDeposit = data.securityDeposit;
+    _totalPaid = data.totalPaid;
+    _leaseEndDate = data.leaseEndDate;
+    _moveOut = data.moveOut;
+    _applyDocuments(profile);
+  }
+
+  void _applyOwnerLinks(OwnerInfo? info) {
+    _faqLink = info?.faqUrl;
+    _termsLink = info?.termsUrl;
+    _privacyLink = info?.privacyUrl;
+    _ownerName = info?.ownerName;
+    _ownerEmail = info?.ownerEmail;
+    _ownerMobile = info?.ownerMobile;
+  }
+
+  Future<void> _openOwnerLink(String? url, String feature) async {
+    final link = url?.trim() ?? '';
+    final uri = link.isEmpty ? null : Uri.tryParse(link);
+    if (uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      _showComingSoon(feature);
+      return;
+    }
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        _showComingSoon(feature);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not open the link. Please try again.',
+            style: GoogleFonts.poppins(),
+          ),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _applyDocuments(TenantProfile? profile) {
+    final tenant = profile?.tenant ?? const <String, dynamic>{};
+    final typeRaw = pickString(tenant, ['id_proof_type']).toLowerCase();
+    final imageUrl =
+        resolveTenantProfileImageUrl(tenant['id_proof_image_url']) ??
+        resolveTenantProfileImageUrl(tenant['id_proof_image']);
+    final verifyRaw = pickString(tenant, [
+      'verify_status',
+    ], fallback: _verifyStatus).toLowerCase();
+
+    _documentImageUrl = imageUrl;
+    _documentTypeLabel = _docTypeLabels[typeRaw] ?? 'ID Proof';
+
+    if (_documentImageUrl == null) {
+      _documentStatus = 'Not uploaded';
+    } else if (verifyRaw == 'verified' || verifyRaw == 'approved') {
+      _documentStatus = 'Verified';
+    } else if (verifyRaw == 'rejected') {
+      _documentStatus = 'Rejected';
+    } else if (verifyRaw == 'submitted') {
+      _documentStatus = 'Submitted';
+    } else if (_isVerified) {
+      _documentStatus = 'Verified';
+    } else {
+      _documentStatus = 'Pending Verification';
+    }
+  }
+
+  Future<void> _showEditProfile() async {
+    final nameController = TextEditingController(text: _name);
+    final emailController = TextEditingController(
+      text: _email == '-' ? '' : _email,
+    );
+    final phoneController = TextEditingController(
+      text: _phone == '-' ? '' : _phone,
+    );
+    final emergencyController = TextEditingController(
+      text: _emergencyContact == '-' ? '' : _emergencyContact,
+    );
+
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => Padding(
+      builder: (sheetContext) => Padding(
         padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
         ),
         child: _EditProfileSheet(
           nameController: nameController,
           emailController: emailController,
           phoneController: phoneController,
           emergencyController: emergencyController,
-          onSave: (name, email, phone, emergency) {
-            setState(() {
-              _name = name;
-              _email = email;
-              _phone = phone;
-              _emergencyContact = emergency;
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Profile updated', style: GoogleFonts.poppins()),
-                backgroundColor: AppColors.success,
-                behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          onSave: (name, phone, emergency) async {
+            try {
+              await ProfileService.instance.updateProfile(
+                name: name,
+                phone: phone,
+                emergencyContact: emergency,
+              );
+              if (!mounted) return null;
+              setState(() {
+                _name = name;
+                _phone = phone;
+                _emergencyContact = emergency.isEmpty ? '-' : emergency;
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Profile updated',
+                    style: GoogleFonts.poppins(),
+                  ),
+                  backgroundColor: AppColors.success,
+                  behavior: SnackBarBehavior.floating,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
-              ),
-            );
+              );
+              return null;
+            } on ApiException catch (e) {
+              if (e.isAuthError) {
+                await SessionManager.clear();
+                if (mounted) {
+                  Navigator.pushNamedAndRemoveUntil(
+                    context,
+                    '/login',
+                    (r) => false,
+                  );
+                }
+              }
+              return e.message;
+            } catch (_) {
+              return 'Unable to update profile. Please try again.';
+            }
           },
         ),
       ),
@@ -173,11 +385,62 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
     );
   }
 
+  Widget _supportInfoRow(IconData icon, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 18, color: AppColors.primary),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textHint,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  value,
+                  style: GoogleFonts.poppins(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showSupportOptions() {
+    final ownerName = _ownerName?.trim() ?? '';
+    final ownerEmail = _ownerEmail?.trim() ?? '';
+    final ownerMobile = _ownerMobile?.trim() ?? '';
+    final hasOwnerDetails =
+        ownerName.isNotEmpty || ownerEmail.isNotEmpty || ownerMobile.isNotEmpty;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => Material(
+      builder: (sheetContext) => Material(
         color: Colors.white,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -186,189 +449,126 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
         child: SafeArea(
           top: false,
           minimum: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Center(
-                child: Container(
-                  width: 44,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: AppColors.border,
-                    borderRadius: BorderRadius.circular(5),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 44,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Contact Support',
-                style: GoogleFonts.poppins(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Our team usually replies within a few hours',
-                style: GoogleFonts.poppins(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              ListTile(
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.call_rounded,
-                    color: AppColors.primary,
-                    size: 22,
-                  ),
-                ),
-                title: Text(
-                  'Call Property Admin',
+                const SizedBox(height: 16),
+                Text(
+                  'Contact Support',
                   style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
                     color: AppColors.textPrimary,
                   ),
                 ),
-                subtitle: Text(
-                  '+91 98765 43210',
+                const SizedBox(height: 6),
+                Text(
+                  'Reach out to your property owner',
+                  textAlign: TextAlign.center,
                   style: GoogleFonts.poppins(
-                    fontSize: 12,
+                    fontSize: 13,
                     color: AppColors.textSecondary,
                   ),
                 ),
-                trailing: const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textHint,
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: hasOwnerDetails
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (ownerName.isNotEmpty)
+                              _supportInfoRow(
+                                Icons.person_outline_rounded,
+                                'Owner Name',
+                                ownerName,
+                              ),
+                            if (ownerEmail.isNotEmpty)
+                              _supportInfoRow(
+                                Icons.email_outlined,
+                                'Email',
+                                ownerEmail,
+                              ),
+                            if (ownerMobile.isNotEmpty)
+                              _supportInfoRow(
+                                Icons.phone_outlined,
+                                'Phone',
+                                ownerMobile,
+                              ),
+                          ],
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.support_agent_rounded,
+                              color: AppColors.primary,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Owner contact details are not available yet. Please contact your building admin for help with rent, payments, move-out or maintenance.',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12.5,
+                                  height: 1.45,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
-                onTap: () {
-                  Clipboard.setData(
-                    const ClipboardData(text: '+91 98765 43210'),
-                  );
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Number copied',
-                        style: GoogleFonts.poppins(),
-                      ),
-                      backgroundColor: AppColors.success,
-                      behavior: SnackBarBehavior.floating,
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: Text(
+                      'Close',
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  );
-                },
-              ),
-              ListTile(
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.warning.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    color: AppColors.warning,
-                    size: 22,
                   ),
                 ),
-                title: Text(
-                  'Chat with Support',
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                subtitle: Text(
-                  'Start a chat conversation',
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                trailing: const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textHint,
-                ),
-                onTap: () {
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.success.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.mail_outline_rounded,
-                    color: AppColors.success,
-                    size: 22,
-                  ),
-                ),
-                title: Text(
-                  'Email Admin',
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                subtitle: Text(
-                  'admin@residenest.com',
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                trailing: const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textHint,
-                ),
-                onTap: () {
-                  Clipboard.setData(
-                    const ClipboardData(text: 'admin@residenest.com'),
-                  );
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Email copied',
-                        style: GoogleFonts.poppins(),
-                      ),
-                      backgroundColor: AppColors.success,
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  void _showLogoutDialog() {
-    showDialog(
+  Future<void> _showLogoutDialog() async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -385,17 +585,14 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(context, false),
             child: Text(
               'Cancel',
               style: GoogleFonts.poppins(color: AppColors.textSecondary),
             ),
           ),
           TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              Navigator.pushReplacementNamed(context, '/login');
-            },
+            onPressed: () => Navigator.pop(context, true),
             child: Text(
               'Logout',
               style: GoogleFonts.poppins(
@@ -407,6 +604,22 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
         ],
       ),
     );
+    if (confirmed == true && mounted) {
+      await _logout();
+    }
+  }
+
+  Future<void> _logout() async {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: CircularProgressIndicator(color: AppColors.primary),
+      ),
+    );
+    await AuthService.instance.logout();
+    if (!mounted) return;
+    Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
   }
 
   @override
@@ -417,35 +630,112 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
         child: Column(
           children: [
             _buildHeader(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 16,
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircularProgressIndicator(color: AppColors.primary),
+            SizedBox(height: 14),
+            Text('Loading profile...'),
+          ],
+        ),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildProfileCard(),
-                    const SizedBox(height: 16),
-                    _buildStatsRow(),
-                    const SizedBox(height: 16),
-                    _buildPersonalInfo(),
-                    const SizedBox(height: 16),
-                    _buildDocuments(),
-                    const SizedBox(height: 16),
-                    _buildHomeInfo(),
-                    const SizedBox(height: 16),
-                    _buildSettings(),
-                    const SizedBox(height: 16),
-                    _buildSupport(),
-                    const SizedBox(height: 16),
-                    _buildLogoutButton(),
-                    const SizedBox(height: 40),
-                  ],
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 40,
+                  color: AppColors.error,
                 ),
               ),
-            ),
+              const SizedBox(height: 18),
+              Text(
+                'Unable to load profile',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'Try Again',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: () => _load(showSpinner: false),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildProfileCard(),
+            const SizedBox(height: 16),
+            _buildStatsRow(),
+            const SizedBox(height: 16),
+            _buildPersonalInfo(),
+            const SizedBox(height: 16),
+            _buildHomeInfo(),
+            const SizedBox(height: 16),
+            _buildSettings(),
+            const SizedBox(height: 16),
+            _buildSupport(),
+            const SizedBox(height: 16),
+            _buildLogoutButton(),
+            const SizedBox(height: 40),
           ],
         ),
       ),
@@ -539,60 +829,43 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white, width: 3),
                     ),
-                    child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/profile_user.png',
-                        width: 74,
-                        height: 74,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) {
-                          return Container(
-                            color: Colors.white.withValues(alpha: 0.9),
-                            child: const Icon(
-                              Icons.person_rounded,
-                              size: 42,
-                              color: AppColors.primary,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                    child: ClipOval(child: _buildAvatar()),
                   ),
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: GestureDetector(
-                      onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Photo editor coming soon',
-                              style: GoogleFonts.poppins(),
-                            ),
-                            backgroundColor: AppColors.textSecondary,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                        );
-                      },
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          color: AppColors.secondary,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                        child: const Icon(
-                          Icons.camera_alt_rounded,
-                          size: 13,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
+                  // Positioned(
+                  //   bottom: 0,
+                  //   right: 0,
+                  //   child: GestureDetector(
+                  //     onTap: () {
+                  //       ScaffoldMessenger.of(context).showSnackBar(
+                  //         SnackBar(
+                  //           content: Text(
+                  //             'Photo editor coming soon',
+                  //             style: GoogleFonts.poppins(),
+                  //           ),
+                  //           backgroundColor: AppColors.textSecondary,
+                  //           behavior: SnackBarBehavior.floating,
+                  //           shape: RoundedRectangleBorder(
+                  //             borderRadius: BorderRadius.circular(10),
+                  //           ),
+                  //         ),
+                  //       );
+                  //     },
+                  //     child: Container(
+                  //       width: 26,
+                  //       height: 26,
+                  //       decoration: BoxDecoration(
+                  //         color: AppColors.secondary,
+                  //         shape: BoxShape.circle,
+                  //         border: Border.all(color: Colors.white, width: 2),
+                  //       ),
+                  //       child: const Icon(
+                  //         Icons.camera_alt_rounded,
+                  //         size: 13,
+                  //         color: Colors.white,
+                  //       ),
+                  //     ),
+                  //   ),
+                  // ),
                 ],
               ),
               const SizedBox(width: 16),
@@ -613,18 +886,19 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: AppColors.success,
-                            shape: BoxShape.circle,
+                        if (_isVerified)
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: AppColors.success,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.verified_rounded,
+                              size: 12,
+                              color: Colors.white,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.verified_rounded,
-                            size: 12,
-                            color: Colors.white,
-                          ),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -666,7 +940,9 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Room 204 \u2022 123 Main Street, Apt 204',
+                    _roomLine,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.poppins(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
@@ -704,16 +980,80 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
     );
   }
 
+  String get _avatarInitial {
+    final name = _name.trim();
+    if (name.isEmpty) return '?';
+    return String.fromCharCode(name.runes.first).toUpperCase();
+  }
+
+  Widget _buildInitialAvatar() {
+    return Container(
+      width: 74,
+      height: 74,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.95),
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        _avatarInitial,
+        style: GoogleFonts.poppins(
+          fontSize: 30,
+          fontWeight: FontWeight.w700,
+          color: AppColors.primary,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAvatar() {
+    final url = _profileImageUrl?.trim();
+    if (url == null || url.isEmpty) return _buildInitialAvatar();
+    return Image.network(
+      url,
+      width: 74,
+      height: 74,
+      fit: BoxFit.cover,
+      webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+      errorBuilder: (context, error, stackTrace) => _buildInitialAvatar(),
+    );
+  }
+
   Widget _buildStatsRow() {
     return Row(
       children: [
-        _statCard('Rent Room', '204', AppColors.primary),
+        _statCard('Rent Room', _roomShort, AppColors.primary),
         const SizedBox(width: 12),
-        _statCard('Total Paid', '\u20B91,44,000', AppColors.success),
+        _statCard('Total Paid', formatRupees(_totalPaid), AppColors.success),
         const SizedBox(width: 12),
-        _statCard('Lease Ends', 'Aug 26', AppColors.warning),
+        _statCard(
+          'Lease Ends',
+          _formatLeaseEnd(_leaseEndDate),
+          AppColors.warning,
+        ),
       ],
     );
+  }
+
+  String _formatLeaseEnd(DateTime? date) {
+    if (date == null) return '-';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final month = months[date.month - 1];
+    final year = (date.year % 100).toString().padLeft(2, '0');
+    return '$month $year';
   }
 
   Widget _statCard(String label, String value, Color color) {
@@ -751,17 +1091,26 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            Text(
-              value,
-              style: GoogleFonts.poppins(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: AppColors.textPrimary,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  style: GoogleFonts.poppins(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 2),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.poppins(
                 fontSize: 11,
                 color: AppColors.textHint,
@@ -797,86 +1146,67 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             'Emergency Contact',
             _emergencyContact,
           ),
-          _infoRow(Icons.cake_outlined, 'Date of Birth', '12 March 1998'),
+          _infoRow(Icons.location_on_outlined, 'Address', _address),
+          // _buildVerificationDocument(),
         ],
       ),
     );
   }
 
-  Widget _buildDocuments() {
-    final doc = _documents[_selectedDocument]!;
-    final isUploaded = doc['status'] != 'Not uploaded';
-    return _sectionCard(
-      title: 'My Documents',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          DropdownButtonFormField<String>(
-            initialValue: _selectedDocument,
-            isExpanded: true,
-            icon: const Icon(
-              Icons.keyboard_arrow_down_rounded,
-              color: AppColors.primary,
-            ),
-            style: GoogleFonts.poppins(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-            ),
-            decoration: InputDecoration(
-              prefixIcon: Icon(
-                Icons.folder_copy_outlined,
-                size: 20,
-                color: AppColors.primary,
-              ),
-              filled: true,
-              fillColor: AppColors.background,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 14,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(13),
-                borderSide: const BorderSide(
-                  color: AppColors.border,
-                  width: 1.2,
-                ),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(13),
-                borderSide: const BorderSide(
-                  color: AppColors.border,
-                  width: 1.2,
-                ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(13),
-                borderSide: const BorderSide(
-                  color: AppColors.primary,
-                  width: 1.6,
+  Widget _buildVerificationDocument() {
+    final imageUrl = _documentImageUrl;
+    final status = _documentStatus;
+    final statusColor = status == 'Verified'
+        ? AppColors.success
+        : (status == 'Rejected'
+              ? AppColors.error
+              : (status == 'Not uploaded'
+                    ? AppColors.textHint
+                    : AppColors.warning));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(color: AppColors.divider, height: 26),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '$_documentTypeLabel (ID Proof)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.poppins(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
                 ),
               ),
             ),
-            items: _documentTypes
-                .map(
-                  (type) => DropdownMenuItem(
-                    value: type,
-                    child: Text(
-                      type,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                )
-                .toList(),
-            onChanged: (value) {
-              if (value != null) setState(() => _selectedDocument = value);
-            },
-          ),
-          const SizedBox(height: 14),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                status,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.poppins(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: statusColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (imageUrl == null)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
             decoration: BoxDecoration(
               color: AppColors.background,
               borderRadius: BorderRadius.circular(13),
@@ -884,289 +1214,245 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             ),
             child: Column(
               children: [
-                _docRow('Document Number', doc['number']!),
+                const Icon(
+                  Icons.badge_outlined,
+                  size: 36,
+                  color: AppColors.textHint,
+                ),
                 const SizedBox(height: 8),
-                _docRow('Last Updated', doc['updatedOn']!),
-                const SizedBox(height: 8),
-                _docRow(
-                  'Status',
-                  '',
-                  trailing: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: (isUploaded
-                              ? AppColors.success
-                              : AppColors.textHint)
-                          .withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      doc['status']!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.poppins(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: isUploaded
-                            ? AppColors.success
-                            : AppColors.textHint,
+                Text(
+                  'No ID document uploaded',
+                  style: GoogleFonts.poppins(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'The ID proof image uploaded during profile verification will appear here.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.poppins(
+                    fontSize: 11.5,
+                    height: 1.4,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          GestureDetector(
+            onTap: () => _openDocumentImage(imageUrl),
+            child: Container(
+              width: double.infinity,
+              height: 180,
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: AppColors.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Image.network(
+                imageUrl,
+                fit: BoxFit.contain,
+                webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+                loadingBuilder: (context, child, loadingProgress) {
+                  if (loadingProgress == null) return child;
+                  return const Center(
+                    child: SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: AppColors.primary,
                       ),
                     ),
+                  );
+                },
+                errorBuilder: (context, error, stackTrace) => Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.broken_image_outlined,
+                        size: 32,
+                        color: AppColors.textHint,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Could not load document image',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(
+                Icons.zoom_in_rounded,
+                size: 16,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Tap the document image to view it full screen',
+                  style: GoogleFonts.poppins(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _openDocumentImage(String url) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.9),
+      builder: (dialogContext) {
+        final size = MediaQuery.of(dialogContext).size;
+        return Dialog(
+          insetPadding: const EdgeInsets.all(12),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: SizedBox(
+            width: size.width,
+            height: size.height * 0.82,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '$_documentTypeLabel (ID Proof)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white,
+                      ),
+                      tooltip: 'Close',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      child: InteractiveViewer(
+                        minScale: 1,
+                        maxScale: 5,
+                        child: SizedBox.expand(
+                          child: Image.network(
+                            url,
+                            fit: BoxFit.contain,
+                            webHtmlElementStrategy:
+                                WebHtmlElementStrategy.fallback,
+                            loadingBuilder: (context, child, loadingProgress) {
+                              if (loadingProgress == null) return child;
+                              return const Center(
+                                child: SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.6,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              );
+                            },
+                            errorBuilder: (context, error, stackTrace) =>
+                                Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.broken_image_outlined,
+                                        size: 40,
+                                        color: Colors.white54,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Could not load document image',
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 13,
+                                          color: Colors.white70,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Pinch to zoom',
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: Colors.white70,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: OutlinedButton.icon(
-              onPressed: _updateDocument,
-              icon: const Icon(Icons.upload_rounded, size: 19),
-              label: Text(
-                isUploaded ? 'Update $_selectedDocument' : 'Upload $_selectedDocument',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.poppins(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.primary,
-                side: const BorderSide(color: AppColors.primary, width: 1.4),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _docRow(String label, String value, {Widget? trailing}) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: GoogleFonts.poppins(
-              fontSize: 12.5,
-              color: AppColors.textHint,
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        if (trailing != null)
-          trailing
-        else
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: GoogleFonts.poppins(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Future<void> _updateDocument() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Material(
-        color: Colors.white,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Center(
-                child: Container(
-                  width: 44,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: AppColors.border,
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Update $_selectedDocument',
-                style: GoogleFonts.poppins(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Choose a source to upload the document',
-                style: GoogleFonts.poppins(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              ListTile(
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.photo_library_rounded,
-                    color: AppColors.primary,
-                    size: 22,
-                  ),
-                ),
-                title: Text(
-                  'Choose from Gallery',
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                trailing: const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textHint,
-                ),
-                onTap: () => Navigator.pop(context, ImageSource.gallery),
-              ),
-              ListTile(
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.success.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.photo_camera_rounded,
-                    color: AppColors.success,
-                    size: 22,
-                  ),
-                ),
-                title: Text(
-                  'Take a Photo',
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                trailing: const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textHint,
-                ),
-                onTap: () => Navigator.pop(context, ImageSource.camera),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (source == null) return;
-    try {
-      final file = await _picker.pickImage(
-        source: source,
-        imageQuality: 85,
-        maxWidth: 1400,
-      );
-      if (file == null || !mounted) return;
-      setState(() {
-        _documents[_selectedDocument] = {
-          'number': _documents[_selectedDocument]!['number']!,
-          'status': 'Pending Verification',
-          'updatedOn': formatDateLabel(DateTime.now()),
-        };
-      });
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              '$_selectedDocument updated. Verification pending.',
-              style: GoogleFonts.poppins(fontSize: 13),
-            ),
-            backgroundColor: AppColors.success,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
         );
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                'Unable to update the document',
-                style: GoogleFonts.poppins(fontSize: 13),
-              ),
-              backgroundColor: AppColors.error,
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-          );
-      }
-    }
+      },
+    );
   }
 
   Widget _buildHomeInfo() {
-    final moveOut = MoveOutStore.instance.currentTenantRequest;
+    final moveOut = _moveOut;
     return _sectionCard(
       title: 'Property & Lease',
       child: Column(
         children: [
-          _infoRow(
-            Icons.apartment_rounded,
-            'Building Name',
-            TenantDetails.buildingName,
-          ),
-          _infoRow(Icons.meeting_room_rounded, 'Room Number', 'Room 204'),
-
+          _infoRow(Icons.apartment_rounded, 'Building Name', _buildingName),
+          _infoRow(Icons.meeting_room_rounded, 'Room Number', _roomLabel),
           _infoRow(
             Icons.location_on_outlined,
             'Property Address',
-            TenantDetails.propertyAddress,
+            _propertyAddress,
           ),
+          _infoRow(Icons.calendar_month_rounded, 'Lease Period', _leasePeriod),
           _infoRow(
-            Icons.calendar_month_rounded,
-            'Lease Period',
-            'Sep 2025 \u2013 Aug 2026',
+            Icons.payments_rounded,
+            'Monthly Rent',
+            formatRupees(_monthlyRent),
           ),
-          _infoRow(Icons.payments_rounded, 'Monthly Rent', '\u20B912,000'),
           _infoRow(
             Icons.policy_rounded,
             'Security Deposit',
-            '\u20B924,000 \u2022 Refundable',
+            _securityDeposit > 0
+                ? '${formatRupees(_securityDeposit)} \u2022 Refundable'
+                : '-',
           ),
           const Divider(color: AppColors.divider, height: 1),
           _linkRow(
@@ -1183,16 +1469,17 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
   }
 
   Future<void> _openMoveOut() async {
-    final request = MoveOutStore.instance.currentTenantRequest;
+    final request = _moveOut;
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => request == null
+        builder: (_) =>
+            request == null || request.status == MoveOutStatus.rejected
             ? const MoveOutRequestScreen()
             : MoveOutStatusScreen(request: request),
       ),
     );
-    if (mounted) setState(() {});
+    if (mounted) await _load(showSpinner: false);
   }
 
   Widget _buildSettings() {
@@ -1214,26 +1501,26 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             _rentRemindersEnabled,
             (v) => setState(() => _rentRemindersEnabled = v),
           ),
-          _switchRow(
-            Icons.mail_outline_rounded,
-            'Newsletter',
-            'Property news & updates',
-            _newsletterEnabled,
-            (v) => setState(() => _newsletterEnabled = v),
-          ),
-          const Divider(color: AppColors.divider, height: 1),
-          _linkRow(
-            Icons.language_rounded,
-            'Language',
-            'English',
-            _showLanguageSheet,
-          ),
-          _linkRow(
-            Icons.lock_outline_rounded,
-            'Privacy',
-            null,
-            () => _showComingSoon('Privacy Settings'),
-          ),
+          // _switchRow(
+          //   Icons.mail_outline_rounded,
+          //   'Newsletter',
+          //   'Property news & updates',
+          //   _newsletterEnabled,
+          //   (v) => setState(() => _newsletterEnabled = v),
+          // ),
+          // const Divider(color: AppColors.divider, height: 1),
+          // _linkRow(
+          //   Icons.language_rounded,
+          //   'Language',
+          //   'English',
+          //   _showLanguageSheet,
+          // ),
+          // _linkRow(
+          //   Icons.lock_outline_rounded,
+          //   'Privacy',
+          //   null,
+          //   () => _showComingSoon('Privacy Settings'),
+          // ),
         ],
       ),
     );
@@ -1248,7 +1535,7 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             Icons.help_outline_rounded,
             'FAQ & Help Center',
             null,
-            () => _showComingSoon('Help Center'),
+            () => _openOwnerLink(_faqLink, 'Help Center'),
           ),
           _linkRow(
             Icons.support_agent_rounded,
@@ -1260,13 +1547,13 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
             Icons.description_outlined,
             'Terms & Conditions',
             null,
-            () => _showComingSoon('Terms & Conditions'),
+            () => _openOwnerLink(_termsLink, 'Terms & Conditions'),
           ),
           _linkRow(
             Icons.privacy_tip_outlined,
             'Privacy Policy',
             null,
-            () => _showComingSoon('Privacy Policy'),
+            () => _openOwnerLink(_privacyLink, 'Privacy Policy'),
           ),
           _linkRow(
             Icons.info_outline_rounded,
@@ -1529,7 +1816,10 @@ class _EditProfileSheet extends StatefulWidget {
   final TextEditingController emailController;
   final TextEditingController phoneController;
   final TextEditingController emergencyController;
-  final void Function(String, String, String, String) onSave;
+
+  /// Persists the changes. Returns `null` on success or an error message.
+  final Future<String?> Function(String name, String phone, String emergency)
+  onSave;
 
   const _EditProfileSheet({
     required this.nameController,
@@ -1545,6 +1835,10 @@ class _EditProfileSheet extends StatefulWidget {
 
 class _EditProfileSheetState extends State<_EditProfileSheet> {
   final _formKey = GlobalKey<FormState>();
+  bool _saving = false;
+  String? _error;
+
+  static final RegExp _phonePattern = RegExp(r'^[0-9+()\-\s]{7,20}$');
 
   String? _validateRequired(String? value, String label) {
     if (value == null || value.trim().isEmpty) {
@@ -1553,27 +1847,38 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     return null;
   }
 
-  String? _validateEmail(String? value) {
-    if (value == null || value.trim().isEmpty) {
-      return 'Email is required';
+  String? _validatePhone(String? value, {bool required = true}) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return required ? 'Mobile number is required' : null;
     }
-    final valid = RegExp(
-      r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$',
-    ).hasMatch(value.trim());
-    if (!valid) {
-      return 'Enter a valid email address';
+    if (!_phonePattern.hasMatch(text)) {
+      return 'Enter a valid phone number (7-20 digits)';
     }
     return null;
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
-    widget.onSave(
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await widget.onSave(
       widget.nameController.text.trim(),
-      widget.emailController.text.trim(),
       widget.phoneController.text.trim(),
       widget.emergencyController.text.trim(),
     );
+    if (!mounted) return;
+    if (error != null) {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
+      return;
+    }
     Navigator.pop(context);
   }
 
@@ -1583,6 +1888,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     String? Function(String?)? validator,
     TextInputType? keyboardType,
     IconData? icon,
+    bool readOnly = false,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1600,10 +1906,11 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
           controller: controller,
           validator: validator,
           keyboardType: keyboardType,
+          readOnly: readOnly,
           style: GoogleFonts.poppins(
             fontSize: 14,
             fontWeight: FontWeight.w500,
-            color: AppColors.textPrimary,
+            color: readOnly ? AppColors.textSecondary : AppColors.textPrimary,
           ),
           decoration: InputDecoration(
             hintStyle: GoogleFonts.poppins(
@@ -1613,6 +1920,13 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
             prefixIcon: icon == null
                 ? null
                 : Icon(icon, size: 20, color: AppColors.textHint),
+            suffixIcon: readOnly
+                ? const Icon(
+                    Icons.lock_outline_rounded,
+                    size: 18,
+                    color: AppColors.textHint,
+                  )
+                : null,
             filled: true,
             fillColor: AppColors.background,
             contentPadding: const EdgeInsets.symmetric(
@@ -1648,7 +1962,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      padding: EdgeInsets.only(left: 20, right: 20, top: 12),
+      padding: const EdgeInsets.only(left: 20, right: 20, top: 12),
       child: SafeArea(
         child: SingleChildScrollView(
           child: Form(
@@ -1693,46 +2007,91 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                 _field(
                   label: 'Email Address',
                   controller: widget.emailController,
-                  validator: _validateEmail,
+                  readOnly: true,
                   keyboardType: TextInputType.emailAddress,
                   icon: Icons.mail_outline_rounded,
                 ),
                 _field(
                   label: 'Mobile Number',
                   controller: widget.phoneController,
-                  validator: (v) => _validateRequired(v, 'Mobile number'),
+                  validator: (v) => _validatePhone(v),
                   keyboardType: TextInputType.phone,
                   icon: Icons.phone_outlined,
                 ),
                 _field(
                   label: 'Emergency Contact',
                   controller: widget.emergencyController,
-                  validator: (v) => _validateRequired(v, 'Emergency contact'),
+                  validator: (v) => _validatePhone(v, required: false),
                   keyboardType: TextInputType.phone,
                   icon: Icons.emergency_rounded,
                 ),
+                if (_error != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: AppColors.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _error!,
+                            style: GoogleFonts.poppins(
+                              fontSize: 12.5,
+                              height: 1.35,
+                              color: AppColors.error,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton(
-                    onPressed: _save,
+                    onPressed: _saving ? null : _save,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
+                      disabledBackgroundColor: AppColors.primary.withValues(
+                        alpha: 0.6,
+                      ),
+                      disabledForegroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
                       elevation: 4,
                       shadowColor: AppColors.primary.withValues(alpha: 0.3),
                     ),
-                    child: Text(
-                      'Save Changes',
-                      style: GoogleFonts.poppins(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+                    child: _saving
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            'Save Changes',
+                            style: GoogleFonts.poppins(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                   ),
                 ),
                 const SizedBox(height: 16),

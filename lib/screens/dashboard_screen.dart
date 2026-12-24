@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/move_out_model.dart';
-import '../models/notification_model.dart';
 import '../models/payment_model.dart';
+import '../services/api_client.dart';
+import '../services/dashboard_service.dart';
+import '../services/session_manager.dart';
 import '../utils/app_colors.dart';
-import '../utils/tenant_details.dart';
 import 'move_out/move_out_status_screen.dart';
 import 'move_out/move_out_statement_screen.dart';
 import 'notifications_screen.dart';
@@ -22,10 +23,50 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   int _selectedIndex = 0;
+  bool _loading = true;
+  String? _error;
+  DashboardData? _dashboard;
 
-  List<PaymentRecord> get _recentPayments {
-    final ledger = seedPaymentLedger();
-    return ledger.sublist(ledger.length - 5).reversed.toList();
+  @override
+  void initState() {
+    super.initState();
+    _loadDashboard();
+  }
+
+  Future<void> _loadDashboard({bool showLoading = true}) async {
+    if (showLoading && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final dashboard = await DashboardService.instance.fetchDashboard();
+      if (!mounted) return;
+      setState(() {
+        _dashboard = dashboard;
+        _loading = false;
+        _error = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+      }
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to load your dashboard. Please try again.';
+      });
+    }
   }
 
   @override
@@ -39,25 +80,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             _buildAppBar(),
 
             // Main Content
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 20),
-                    _buildCurrentRentCard(),
-                    const SizedBox(height: 15),
-                    _buildRoomLeaseCard(),
-                    const SizedBox(height: 15),
-                    _buildElectricityCard(),
-                    const SizedBox(height: 15),
-                    _buildPaymentHistoryCard(),
-                    const SizedBox(height: 100),
-                  ],
-                ),
-              ),
-            ),
+            Expanded(child: _buildContent()),
           ],
         ),
       ),
@@ -65,7 +88,65 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Widget _buildContent() {
+    if (_dashboard == null && _loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_dashboard == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error ?? 'Unable to load your dashboard.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () => _loadDashboard(),
+                child: const Text('Try Again'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => _loadDashboard(showLoading: false),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: GoogleFonts.poppins(color: AppColors.warning),
+              ),
+            ],
+            const SizedBox(height: 20),
+            _buildCurrentRentCard(),
+            const SizedBox(height: 15),
+            _buildRoomLeaseCard(),
+            const SizedBox(height: 15),
+            _buildElectricityCard(),
+            const SizedBox(height: 15),
+            _buildPaymentHistoryCard(),
+            const SizedBox(height: 100),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAppBar() {
+    final dashboard = _dashboard;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
       decoration: BoxDecoration(
@@ -85,25 +166,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Expanded(
             child: Row(
               children: [
-                // Profile Avatar
+                // App icon
                 Container(
+                  width: 42,
+                  height: 42,
                   decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    shape: BoxShape.rectangle,
+                    color: Colors.white,
                     borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.border),
                   ),
-                  child: Center(
-                    child: Image.asset(
-                      'assets/images/app_icon_rounded.png',
-                      width: 40,
-                      height: 40,
-                      errorBuilder: (context, error, stackTrace) {
-                        return const Icon(
-                          Icons.person_rounded,
-                          size: 30,
-                          color: AppColors.primary,
-                        );
-                      },
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.asset(
+                    'assets/images/app_icon_rounded.png',
+                    width: 42,
+                    height: 42,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => const Icon(
+                      Icons.apartment_rounded,
+                      size: 24,
+                      color: AppColors.primary,
                     ),
                   ),
                 ),
@@ -113,7 +194,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Hello, Tenant',
+                        'Hello, ${dashboard?.tenantName ?? 'Tenant'}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.poppins(
@@ -156,7 +237,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     size: 24,
                     color: AppColors.textSecondary,
                   ),
-                  if (NotificationStore.instance.unreadCount > 0)
+                  if ((_dashboard?.unreadCount ?? 0) > 0)
                     Positioned(
                       top: 6,
                       right: 6,
@@ -171,7 +252,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          '${NotificationStore.instance.unreadCount}',
+                          '${_dashboard!.unreadCount}',
                           textAlign: TextAlign.center,
                           style: GoogleFonts.poppins(
                             fontSize: 9.5,
@@ -195,10 +276,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
       context,
       MaterialPageRoute(builder: (_) => const NotificationsScreen()),
     );
-    if (mounted) setState(() {});
+    if (mounted) await _loadDashboard(showLoading: false);
   }
 
   Widget _buildCurrentRentCard() {
+    final dashboard = _dashboard!;
+    final bill = dashboard.currentBill;
+    final amount =
+        bill?.remainingDue ?? bill?.amountDue ?? dashboard.monthlyRent;
+    final statusLabel = bill == null
+        ? 'No current bill'
+        : switch (bill.status) {
+            PaymentStatus.rentDue => 'Payment Due',
+            PaymentStatus.pendingVerification => 'Payment Under Review',
+            PaymentStatus.rentPaid => 'Paid',
+            PaymentStatus.rejected => 'Payment Rejected',
+            PaymentStatus.resubmissionRequired => 'Resubmission Required',
+          };
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -246,7 +340,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  'Due in 10 days',
+                  statusLabel,
                   style: GoogleFonts.poppins(
                     fontSize: 12,
                     color: Colors.white,
@@ -258,7 +352,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 20),
           Text(
-            '₹12,000',
+            formatRupees(amount),
             style: GoogleFonts.poppins(
               fontSize: 36,
               fontWeight: FontWeight.bold,
@@ -267,7 +361,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 5),
           Text(
-            'Due Date: 25 September 2026',
+            bill == null
+                ? 'Monthly rent'
+                : 'Due Date: ${formatDateLabel(bill.dueDate)}',
             style: GoogleFonts.poppins(
               fontSize: 14,
               color: Colors.white.withValues(alpha: 0.8),
@@ -307,7 +403,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildRoomLeaseCard() {
-    final moveOut = MoveOutStore.instance.currentTenantRequest;
+    final dashboard = _dashboard!;
+    final moveOut = dashboard.moveOut;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -349,26 +446,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _buildRoomDetailRow(
             Icons.apartment_rounded,
             'Building Name',
-            TenantDetails.buildingName,
+            dashboard.buildingName,
           ),
           const SizedBox(height: 20),
           _buildRoomDetailRow(
             Icons.meeting_room_rounded,
             'Room Number',
-            'Room 204',
+            dashboard.roomNumber.isEmpty
+                ? dashboard.roomLabel
+                : 'Room ${dashboard.roomNumber}',
           ),
 
           const SizedBox(height: 12),
           _buildRoomDetailRow(
             Icons.location_on_outlined,
             'Property Address',
-            '123 Main Street, Apt 204',
+            dashboard.propertyAddress,
           ),
           const SizedBox(height: 12),
           _buildRoomDetailRow(
             Icons.calendar_today_rounded,
             'Lease Period',
-            'Sep 2025 - Aug 2026',
+            dashboard.leasePeriodLabel,
           ),
           if (moveOut != null) ...[
             const SizedBox(height: 18),
@@ -382,13 +481,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _leaseBadge() {
-    final moveOut = MoveOutStore.instance.currentTenantRequest;
-    final (label, color) = switch (moveOut?.status) {
-      null => ('Active', AppColors.success),
-      MoveOutStatus.pending => ('Move-Out Pending', AppColors.pending),
-      MoveOutStatus.approved => ('Release Approved', AppColors.warning),
-      MoveOutStatus.released => ('Released', AppColors.success),
-      MoveOutStatus.rejected => ('Active', AppColors.success),
+    final dashboard = _dashboard!;
+    final (label, color) = switch (dashboard.leaseStatus) {
+      'move_out_pending' => ('Move-Out Pending', AppColors.pending),
+      'release_approved' => ('Release Approved', AppColors.warning),
+      'released' => ('Released', AppColors.success),
+      _ => (dashboard.leaseStatusLabel, AppColors.success),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -478,24 +576,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _openStatus(MoveOutRequest request) async {
-    // Ensure we always operate on the latest store instance.
-    final latest = MoveOutStore.instance.currentTenantRequest ?? request;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => MoveOutStatusScreen(request: latest)),
+      MaterialPageRoute(builder: (_) => MoveOutStatusScreen(request: request)),
     );
-    if (mounted) setState(() {});
+    if (mounted) await _loadDashboard(showLoading: false);
   }
 
   Future<void> _openStatement(MoveOutRequest request) async {
-    final latest = MoveOutStore.instance.currentTenantRequest ?? request;
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => MoveOutStatementScreen(request: latest),
+        builder: (_) => MoveOutStatementScreen(request: request),
       ),
     );
-    if (mounted) setState(() {});
+    if (mounted) await _loadDashboard(showLoading: false);
   }
 
   Widget _buildRoomDetailRow(IconData icon, String label, String value) {
@@ -538,6 +633,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildElectricityCard() {
+    final electricity = _dashboard!.electricity;
+    final previousReading = electricity?.previousReading ?? 0;
+    final currentReading = electricity?.currentReading ?? 0;
+    final consumedUnits = electricity?.displayedUnits ?? 0;
+    final consumptionRatio = currentReading > 0
+        ? (consumedUnits / currentReading).clamp(0.0, 1.0).toDouble()
+        : 0.0;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -570,57 +673,191 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.electric_bolt_rounded,
-                color: AppColors.warning,
-                size: 24,
-              ),
+              // const SizedBox(width: 8),
+              // IconButton(
+              //   tooltip: 'Refresh electricity readings',
+              //   onPressed: () => _loadDashboard(showLoading: false),
+              //   icon: const Icon(
+              //     Icons.refresh_rounded,
+              //     color: AppColors.textSecondary,
+              //     size: 20,
+              //   ),
+              //   visualDensity: VisualDensity.compact,
+              //   constraints: const BoxConstraints.tightFor(
+              //     width: 36,
+              //     height: 36,
+              //   ),
+              // ),
+              const SizedBox(width: 4),
+              // ClipRRect(
+              //   borderRadius: BorderRadius.circular(8),
+              //   child: Container(
+              //     width: 34,
+              //     height: 34,
+              //     color: AppColors.background,
+              //     child: _buildMeterImage(34),
+              //   ),
+              // ),
+
+               const Icon(
+                  Icons.electric_bolt_rounded,
+                  color: AppColors.warning,
+                  size: 22,
+                ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 12),
           Row(
             children: [
-              _buildMeterStat(
-                'Latest Reading',
-                '2,450 kWh',
-                Icons.speed_rounded,
-                AppColors.primary,
+              Expanded(
+                child: _buildReadingTile(
+                  'Previous Reading',
+                  electricity == null
+                      ? '-'
+                      : '${previousReading.toStringAsFixed(2)} kWh',
+                  Icons.speed_rounded,
+                  AppColors.primary,
+                ),
               ),
               const SizedBox(width: 12),
-              _buildMeterStat(
-                'Consumed Units',
-                '180 kWh',
-                Icons.electric_meter_rounded,
-                AppColors.warning,
+              Expanded(
+                child: _buildReadingTile(
+                  'Current Reading',
+                  electricity == null
+                      ? '-'
+                      : '${currentReading.toStringAsFixed(2)} kWh',
+                  Icons.electric_meter_rounded,
+                  AppColors.warning,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 15),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Container(
+                  height: 112,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        'Consumed Units',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          color: AppColors.textHint,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        electricity == null
+                            ? '-'
+                            : '${consumedUnits.toStringAsFixed(2)} kWh',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        electricity == null
+                            ? '@ -/unit'
+                            : '@ ${formatRupees(electricity.rate)}/unit',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: Container(
+                  height: 112,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Expanded(child: _buildMeterImage(300)),
+                      const SizedBox(height: 8),
+                      // ClipRRect(
+                      //   borderRadius: BorderRadius.circular(5),
+                      //   child: LinearProgressIndicator(
+                      //     value: consumptionRatio,
+                      //     minHeight: 7,
+                      //     backgroundColor: AppColors.border,
+                      //     valueColor: const AlwaysStoppedAnimation<Color>(
+                      //       AppColors.primary,
+                      //     ),
+                      //   ),
+                      // ),
+                      // const SizedBox(height: 4),
+                      // Text(
+                      //   electricity == null
+                      //       ? '- / - kWh'
+                      //       : '${consumedUnits.toStringAsFixed(0)} / '
+                      //             '${currentReading.toStringAsFixed(0)} kWh',
+                      //   maxLines: 1,
+                      //   overflow: TextOverflow.ellipsis,
+                      //   style: GoogleFonts.poppins(
+                      //     fontSize: 9,
+                      //     color: AppColors.textSecondary,
+                      //   ),
+                      // ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(15),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
             decoration: BoxDecoration(
-              color: AppColors.background,
+              color: AppColors.warning.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                const Icon(
+                  Icons.electric_bolt_rounded,
+                  color: AppColors.warning,
+                  size: 22,
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Current Bill',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    'Electricity Bill',
                     style: GoogleFonts.poppins(
                       fontSize: 14,
                       color: AppColors.textSecondary,
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
                 Text(
-                  '₹1,214',
+                  formatRupees(electricity?.currentBillAmount ?? 0),
                   style: GoogleFonts.poppins(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
@@ -635,7 +872,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildMeterStat(
+  Widget _buildMeterImage(double size) {
+    final imageUrl = _dashboard?.electricity?.meterImageUrl;
+    if (imageUrl == null || imageUrl.isEmpty) {
+      return Icon(
+        Icons.electric_meter_rounded,
+        color: AppColors.primary,
+        size: size,
+      );
+    }
+
+    return Image.network(
+      imageUrl,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+      errorBuilder: (context, error, stackTrace) => Icon(
+        Icons.electric_meter_rounded,
+        color: AppColors.primary,
+        size: size,
+      ),
+    );
+  }
+
+  Widget _buildReadingTile(
     String label,
     String value,
     IconData icon,
@@ -643,28 +904,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.all(15),
+        height: 100,
+        padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 10),
+            Icon(icon, color: color, size: 20),
+            const SizedBox(height: 6),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.poppins(
-                fontSize: 12,
+                fontSize: 10,
                 color: AppColors.textHint,
               ),
             ),
-            const SizedBox(height: 4),
             Text(
               value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.poppins(
-                fontSize: 16,
+                fontSize: 13,
                 fontWeight: FontWeight.bold,
                 color: AppColors.textPrimary,
               ),
@@ -676,6 +942,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildPaymentHistoryCard() {
+    final recentPayments = _dashboard!.recentPayments;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -732,9 +999,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
           SizedBox(
             height: 200,
             child: ListView.builder(
-              itemCount: _recentPayments.length,
+              itemCount: recentPayments.isEmpty ? 1 : recentPayments.length,
               itemBuilder: (context, index) {
-                final payment = _recentPayments[index];
+                if (recentPayments.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'No recent payments.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.poppins(
+                        fontSize: 13,
+                        color: AppColors.textHint,
+                      ),
+                    ),
+                  );
+                }
+                final payment = recentPayments[index];
                 final isPaid = payment.status == PaymentStatus.rentPaid;
                 final label = isPaid
                     ? 'Paid'

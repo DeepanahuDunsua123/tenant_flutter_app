@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/move_out_model.dart';
 import '../../models/payment_model.dart';
-import '../../utils/app_colors.dart';
+import '../../services/api_client.dart';
 import '../../services/move_out_pdf_service.dart';
+import '../../services/payment_service.dart';
+import '../../services/session_manager.dart';
+import '../../utils/app_colors.dart';
 import '../payment/rent_receipt_screen.dart';
 
 class MoveOutStatementScreen extends StatefulWidget {
@@ -17,16 +20,67 @@ class MoveOutStatementScreen extends StatefulWidget {
 
 class _MoveOutStatementScreenState extends State<MoveOutStatementScreen> {
   bool _generating = false;
+  bool _loading = true;
+  String? _error;
+  List<PaymentRecord> _ledger = const [];
 
   MoveOutRequest get _request => widget.request;
-  List<PaymentRecord> get _ledger => seedPaymentLedger();
-  Settlement get _settlement => computeSettlement(
-        ledger: _ledger,
-        securityDeposit: _request.monthlyRent * 2,
-        deductions: 0,
-      );
+
+  Settlement get _settlement {
+    final fromApi = _request.settlement;
+    if (fromApi != null) return fromApi;
+    return computeSettlement(
+      ledger: _ledger,
+      securityDeposit: _request.monthlyRent * 2,
+      deductions: 0,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load(showSpinner: false);
+  }
+
+  Future<void> _load({bool showSpinner = true}) async {
+    if (showSpinner && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final ledger = await PaymentService.instance.fetchLedger();
+      if (!mounted) return;
+      setState(() {
+        _ledger = ledger.payments;
+        _loading = false;
+        _error = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to load the settlement statement. Please try again.';
+      });
+    }
+  }
 
   Future<void> _previewPdf() async {
+    if (_loading || _error != null) return;
     setState(() => _generating = true);
     try {
       final bytes = await buildMoveOutStatementPdf(
@@ -58,28 +112,110 @@ class _MoveOutStatementScreenState extends State<MoveOutStatementScreen> {
         child: Column(
           children: [
             _buildHeader(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildSettlementSummary(),
-                    const SizedBox(height: 20),
-                    _buildDownloadCard(),
-                    const SizedBox(height: 20),
-                    _buildStatementHeader(),
-                    const SizedBox(height: 14),
-                    _buildLedgerCard(),
-                    const SizedBox(height: 20),
-                    _buildSettlementCard(),
-                    const SizedBox(height: 20),
-                    _buildFooterNote(),
-                    const SizedBox(height: 30),
-                  ],
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircularProgressIndicator(color: AppColors.primary),
+            SizedBox(height: 14),
+            Text('Loading settlement statement...'),
+          ],
+        ),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 40,
+                  color: AppColors.error,
                 ),
               ),
-            ),
+              const SizedBox(height: 18),
+              Text(
+                'Unable to load statement',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'Try Again',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: () => _load(showSpinner: false),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildSettlementSummary(),
+            const SizedBox(height: 20),
+            _buildDownloadCard(),
+            const SizedBox(height: 20),
+            _buildStatementHeader(),
+            const SizedBox(height: 14),
+            _buildLedgerCard(),
+            const SizedBox(height: 20),
+            _buildSettlementCard(),
+            const SizedBox(height: 20),
+            _buildFooterNote(),
+            const SizedBox(height: 30),
           ],
         ),
       ),
@@ -139,20 +275,24 @@ class _MoveOutStatementScreenState extends State<MoveOutStatementScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: AppColors.success.withValues(alpha: 0.1),
+              color: _request.status.background,
               borderRadius: BorderRadius.circular(20),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.verified_rounded, size: 14, color: AppColors.success),
+                Icon(
+                  _request.status.icon,
+                  size: 14,
+                  color: _request.status.color,
+                ),
                 const SizedBox(width: 5),
                 Text(
-                  'Released',
+                  _request.status.shortLabel,
                   style: GoogleFonts.poppins(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.success,
+                    color: _request.status.color,
                   ),
                 ),
               ],
@@ -266,7 +406,9 @@ class _MoveOutStatementScreenState extends State<MoveOutStatementScreen> {
           ),
           const SizedBox(width: 8),
           ElevatedButton.icon(
-            onPressed: _generating ? null : _previewPdf,
+            onPressed: (_generating || _loading || _error != null)
+                ? null
+                : _previewPdf,
             icon: _generating
                 ? const SizedBox(
                     width: 16,
@@ -413,8 +555,20 @@ class _MoveOutStatementScreenState extends State<MoveOutStatementScreen> {
             style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.textHint),
           ),
           const SizedBox(height: 14),
-          for (var i = 0; i < _ledger.length; i++)
-            _ledgerRow(_ledger[i], isLast: i == _ledger.length - 1),
+          if (_ledger.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'No payment records found for this tenancy.',
+                style: GoogleFonts.poppins(
+                  fontSize: 12.5,
+                  color: AppColors.textHint,
+                ),
+              ),
+            )
+          else
+            for (var i = 0; i < _ledger.length; i++)
+              _ledgerRow(_ledger[i], isLast: i == _ledger.length - 1),
         ],
       ),
     );

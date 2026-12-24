@@ -2,6 +2,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/payment_model.dart';
+import '../../services/api_client.dart';
+import '../../services/payment_service.dart';
+import '../../services/rent_receipt_pdf_service.dart';
+import '../../services/session_manager.dart';
 import '../../utils/app_colors.dart';
 import 'payment_method_sheet.dart';
 import 'cash_payment_screen.dart';
@@ -17,28 +21,78 @@ class RentPaymentScreen extends StatefulWidget {
 }
 
 class _RentPaymentScreenState extends State<RentPaymentScreen> {
-  PaymentRecord _record = PaymentRecord(
-    monthLabel: 'September',
-    year: '2026',
-    amountDue: 12000,
-    dueDate: DateTime(2026, 9, 10),
-    status: PaymentStatus.rentDue,
-    tenantName: 'Aarav Sharma',
-    roomName: 'Room 204',
-    ownerName: 'Rakesh Verma',
-    ownerMobile: '+91 98765 43210',
-  );
+  PaymentRecord? _record;
+  List<PaymentRecord> _previousPayments = const [];
+  bool _loading = true;
+  String? _error;
+  bool _downloading = false;
 
-  final List<Map<String, String>> _previousPayments = [
-    {'month': 'August 2026', 'amount': '\u20B912,000', 'status': 'Paid', 'date': '5 Aug 2026'},
-    {'month': 'July 2026', 'amount': '\u20B912,000', 'status': 'Paid', 'date': '4 Jul 2026'},
-    {'month': 'June 2026', 'amount': '\u20B912,000', 'status': 'Paid', 'date': '6 Jun 2026'},
-  ];
+  PaymentRecord get _bill => _record!;
 
-  bool _devExpanded = false;
+  @override
+  void initState() {
+    super.initState();
+    _load(showSpinner: false);
+  }
+
+  Future<void> _load({bool showSpinner = true}) async {
+    if (showSpinner && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final ledger = await PaymentService.instance.fetchLedger();
+      if (!mounted) return;
+      var current = ledger.current;
+      if (current == null && ledger.payments.isNotEmpty) {
+        current = ledger.payments.first;
+      }
+      final selected = current;
+      final previous = ledger.payments
+          .where(
+            (p) =>
+                p.status == PaymentStatus.rentPaid &&
+                !(selected != null &&
+                    ((selected.billId != null &&
+                            p.billId == selected.billId) ||
+                        (selected.billId == null &&
+                            p.month == selected.month &&
+                            p.receiptNumber == selected.receiptNumber))),
+          )
+          .take(5)
+          .toList();
+      setState(() {
+        _record = current;
+        _previousPayments = previous;
+        _loading = false;
+        _error = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to load payments. Please try again.';
+      });
+    }
+  }
 
   Color get _statusColor {
-    switch (_record.status) {
+    switch (_record?.status ?? PaymentStatus.rentDue) {
       case PaymentStatus.rentDue:
         return AppColors.pending;
       case PaymentStatus.pendingVerification:
@@ -53,7 +107,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
   }
 
   int get _activeStep {
-    switch (_record.status) {
+    switch (_record?.status ?? PaymentStatus.rentDue) {
       case PaymentStatus.rentDue:
         return 0;
       case PaymentStatus.pendingVerification:
@@ -74,26 +128,150 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
         child: Column(
           children: [
             _buildHeader(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading && _record == null) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircularProgressIndicator(color: AppColors.primary),
+            SizedBox(height: 14),
+            Text('Loading payments...'),
+          ],
+        ),
+      );
+    }
+    if (_error != null && _record == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 40,
+                  color: AppColors.error,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Unable to load payments',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'Try Again',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_record == null) {
+      return RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: () => _load(showSpinner: false),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: 420,
+              child: Center(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    _buildFlowSteps(),
-                    const SizedBox(height: 18),
-                    _buildRentSummaryCard(),
-                    const SizedBox(height: 16),
-                    _buildStatusSection(),
-                    const SizedBox(height: 16),
-                    _buildPreviousPayments(),
-                    const SizedBox(height: 16),
-                    _buildDeveloperPreview(),
-                    const SizedBox(height: 40),
+                    const Icon(
+                      Icons.receipt_long_outlined,
+                      size: 46,
+                      color: AppColors.textHint,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'No rent bills yet',
+                      style: GoogleFonts.poppins(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Your rent bills will appear here once generated.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.poppins(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: () => _load(showSpinner: false),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildFlowSteps(),
+            const SizedBox(height: 18),
+            _buildRentSummaryCard(),
+            const SizedBox(height: 16),
+            _buildStatusSection(),
+            const SizedBox(height: 16),
+            _buildPreviousPayments(),
+            const SizedBox(height: 40),
           ],
         ),
       ),
@@ -233,7 +411,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
   }
 
   Widget _buildRentSummaryCard() {
-    final status = _record.status;
+    final status = _bill.status;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(22),
@@ -260,7 +438,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${_record.monthLabel} Rent',
+                  '${_bill.monthLabel} Rent',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.poppins(
@@ -280,7 +458,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
             children: [
               Flexible(
                 child: Text(
-                  _record.amountDueLabel,
+                  _bill.amountDueLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.poppins(
@@ -313,7 +491,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    'Due: ${formatDateLabel(_record.dueDate)}',
+                    'Due: ${formatDateLabel(_bill.dueDate)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.poppins(
@@ -332,7 +510,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
   }
 
   Widget _buildStatusSection() {
-    switch (_record.status) {
+    switch (_bill.status) {
       case PaymentStatus.rentDue:
         return _buildRentDueCard();
       case PaymentStatus.pendingVerification:
@@ -347,6 +525,8 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
   }
 
   Widget _buildRentDueCard() {
+    final remaining = _bill.remainingDue ?? _bill.amountDue;
+    final payable = remaining > 0 ? remaining : _bill.amountDue;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -385,7 +565,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Your September rent is due',
+                      'Your ${_bill.monthLabel} rent is due',
                       style: GoogleFonts.poppins(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
@@ -394,7 +574,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Pay ${_record.amountDueLabel} before ${formatDateLabel(_record.dueDate)}.',
+                      'Pay ${formatRupees(payable)} before ${formatDateLabel(_bill.dueDate)}.',
                       style: GoogleFonts.poppins(
                         fontSize: 12.5,
                         color: AppColors.textSecondary,
@@ -524,25 +704,25 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
           const SizedBox(height: 16),
           _DetailRow(
             label: 'Amount',
-            value: _record.paidAmountLabel,
+            value: _bill.paidAmountLabel,
             highlight: true,
           ),
           _DetailRow(
             label: 'Payment Date',
-            value: formatDateLabel(_record.paymentDate ?? DateTime.now()),
+            value: formatDateLabel(_bill.paymentDate ?? DateTime.now()),
           ),
           _DetailRow(
             label: 'Payment Method',
-            value: _record.method?.label ?? '-',
+            value: _bill.method?.label ?? '-',
           ),
-          if (_record.referenceNumber != null)
+          if (_bill.referenceNumber != null)
             _DetailRow(
               label: 'Transaction / Ref. No.',
-              value: _record.referenceNumber!,
+              value: _bill.referenceNumber!,
             ),
-          if (showNote && _record.note != null && _record.note!.isNotEmpty)
-            _DetailRow(label: 'Note', value: _record.note!),
-          if (_record.proofPath != null) ...[
+          if (showNote && _bill.note != null && _bill.note!.isNotEmpty)
+            _DetailRow(label: 'Note', value: _bill.note!),
+          if (_bill.proofPath != null || _bill.proofUrl != null) ...[
             const SizedBox(height: 14),
             Container(
               width: double.infinity,
@@ -553,17 +733,40 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: Image.file(
-                  File(_record.proofPath!),
-                  height: 140,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => _missingProof(),
-                ),
+                child: _buildProofImage(),
               ),
             ),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildProofImage() {
+    final path = _bill.proofPath;
+    final url = _bill.proofUrl;
+    final hasLocalFile = path != null &&
+        path.isNotEmpty &&
+        !path.startsWith('http') &&
+        !path.startsWith('/') &&
+        File(path).existsSync();
+    if (hasLocalFile) {
+      return Image.file(
+        File(path),
+        height: 140,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => _missingProof(),
+      );
+    }
+    final imageUrl = (url != null && url.isNotEmpty)
+        ? url
+        : (path != null && path.startsWith('http') ? path : null);
+    if (imageUrl == null) return _missingProof();
+    return Image.network(
+      imageUrl,
+      height: 140,
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) => _missingProof(),
     );
   }
 
@@ -633,7 +836,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Your ${_record.monthLabel} rent has been received and verified.',
+                'Your ${_bill.monthLabel} rent has been received and verified.',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.poppins(
                   fontSize: 13,
@@ -641,16 +844,16 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                 ),
               ),
               const SizedBox(height: 18),
-              _PaidInfoChip(label: 'Amount', value: _record.paidAmountLabel),
+              _PaidInfoChip(label: 'Amount', value: _bill.paidAmountLabel),
               _PaidInfoChip(
                 label: 'Paid On',
-                value: formatDateLabel(_record.paymentDate ?? _record.dueDate),
+                value: formatDateLabel(_bill.paymentDate ?? _bill.dueDate),
               ),
-              _PaidInfoChip(label: 'Method', value: _record.method?.label ?? '-'),
-              if (_record.verificationDate != null)
+              _PaidInfoChip(label: 'Method', value: _bill.method?.label ?? '-'),
+              if (_bill.verificationDate != null)
                 _PaidInfoChip(
                   label: 'Verified On',
-                  value: formatDateLabel(_record.verificationDate!),
+                  value: formatDateLabel(_bill.verificationDate!),
                 ),
             ],
           ),
@@ -690,7 +893,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Auto-generated on ${formatDateLabel(_record.verificationDate ?? DateTime.now())}',
+                      'Auto-generated on ${formatDateLabel(_bill.verificationDate ?? DateTime.now())}',
                       style: GoogleFonts.poppins(
                         fontSize: 12,
                         color: AppColors.textSecondary,
@@ -727,19 +930,19 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
           width: double.infinity,
           height: 48,
           child: OutlinedButton.icon(
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Receipt downloaded', style: GoogleFonts.poppins()),
-                  backgroundColor: AppColors.success,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-              );
-            },
-            icon: const Icon(Icons.download_rounded, size: 20),
+            onPressed: _downloading ? null : _downloadReceipt,
+            icon: _downloading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.success,
+                    ),
+                  )
+                : const Icon(Icons.download_rounded, size: 20),
             label: Text(
-              'Download Receipt',
+              _downloading ? 'Downloading...' : 'Download Receipt',
               style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w600),
             ),
             style: OutlinedButton.styleFrom(
@@ -810,7 +1013,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                   ),
                 ],
               ),
-              if (_record.rejectionReason != null) ...[
+              if (_bill.rejectionReason != null) ...[
                 const SizedBox(height: 16),
                 Container(
                   width: double.infinity,
@@ -826,7 +1029,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          _record.rejectionReason!,
+                          _bill.rejectionReason!,
                           style: GoogleFonts.poppins(
                             fontSize: 13,
                             height: 1.4,
@@ -907,7 +1110,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                   ),
                 ],
               ),
-              if (_record.resubmissionReason != null) ...[
+              if (_bill.resubmissionReason != null) ...[
                 const SizedBox(height: 16),
                 Container(
                   width: double.infinity,
@@ -923,7 +1126,7 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          _record.resubmissionReason!,
+                          _bill.resubmissionReason!,
                           style: GoogleFonts.poppins(
                             fontSize: 13,
                             height: 1.4,
@@ -1030,231 +1233,113 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          for (final payment in _previousPayments)
+          if (_previousPayments.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppColors.success.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      Icons.check_circle_rounded,
-                      color: AppColors.success,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          payment['month']!,
-                          style: GoogleFonts.poppins(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        Text(
-                          'Paid on ${payment['date']}',
-                          style: GoogleFonts.poppins(
-                            fontSize: 11.5,
-                            color: AppColors.textHint,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Flexible(
-                    child: Text(
-                      payment['amount']!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.poppins(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                ],
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'No previous payments yet',
+                style: GoogleFonts.poppins(
+                  fontSize: 12.5,
+                  color: AppColors.textHint,
+                ),
               ),
-            ),
+            )
+          else
+            ..._previousPayments.map(_buildPreviousPaymentRow),
         ],
       ),
     );
   }
 
-  Widget _buildDeveloperPreview() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          onTap: () => setState(() => _devExpanded = !_devExpanded),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+  Widget _buildPreviousPaymentRow(PaymentRecord payment) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.border),
+              color: AppColors.success.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(10),
             ),
-            child: Row(
+            child: const Icon(
+              Icons.check_circle_rounded,
+              color: AppColors.success,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.developer_mode_rounded, size: 20, color: AppColors.textHint),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Preview payment states (demo)',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.poppins(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: AppColors.textSecondary,
-                    ),
+                Text(
+                  '${payment.monthLabel} ${payment.year}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.poppins(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textPrimary,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Icon(
-                  _devExpanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                  size: 20,
-                  color: AppColors.textHint,
+                Text(
+                  'Paid on ${formatDateLabel(payment.paymentDate ?? payment.dueDate)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.poppins(
+                    fontSize: 11.5,
+                    color: AppColors.textHint,
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-        if (_devExpanded) ...[
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final status in PaymentStatus.values)
-                  FilterChip(
-                    avatar: Icon(
-                      Icons.circle,
-                      size: 12,
-                      color: _previewColor(status),
-                    ),
-                    label: Text(
-                      status.label,
-                      style: GoogleFonts.poppins(fontSize: 12),
-                    ),
-                    selected: _record.status == status,
-                    onSelected: (_) => setState(() {
-                      _record = _demoRecord(status);
-                    }),
-                    selectedColor: _previewColor(status).withValues(alpha: 0.15),
-                    showCheckmark: false,
-                    side: BorderSide(
-                      color: AppColors.border,
-                    ),
-                  ),
-              ],
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              formatRupees(payment.paidAmount ?? payment.amountDue),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
             ),
           ),
         ],
-      ],
+      ),
     );
   }
 
-  Color _previewColor(PaymentStatus status) {
-    switch (status) {
-      case PaymentStatus.rentDue:
-        return AppColors.pending;
-      case PaymentStatus.pendingVerification:
-        return AppColors.warning;
-      case PaymentStatus.rentPaid:
-        return AppColors.success;
-      case PaymentStatus.rejected:
-        return AppColors.error;
-      case PaymentStatus.resubmissionRequired:
-        return AppColors.pending;
-    }
+  void _showSnack(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: GoogleFonts.poppins(fontSize: 13)),
+          backgroundColor: isError ? AppColors.error : AppColors.success,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
   }
 
-  PaymentRecord _demoRecord(PaymentStatus status) {
-    switch (status) {
-      case PaymentStatus.rentDue:
-        return _record.copyWith(
-          status: status,
-          method: null,
-          paidAmount: null,
-          paymentDate: null,
-          referenceNumber: null,
-          proofPath: null,
-          note: null,
-          rejectionReason: null,
-          resubmissionReason: null,
-          verificationDate: null,
-          receiptNumber: null,
-        );
-      case PaymentStatus.pendingVerification:
-        return _record.copyWith(
-          status: status,
-          method: PaymentMethod.online,
-          paidAmount: 12000,
-          paymentDate: DateTime(2026, 9, 14),
-          referenceNumber: 'UTRX-7382910456',
-          note: 'Paid via UPI',
-          submittedAt: DateTime(2026, 9, 14, 18, 30),
-          rejectionReason: null,
-          resubmissionReason: null,
-          verificationDate: null,
-          receiptNumber: null,
-        );
-      case PaymentStatus.rentPaid:
-        return _record.copyWith(
-          status: status,
-          method: PaymentMethod.online,
-          paidAmount: 12000,
-          paymentDate: DateTime(2026, 9, 9),
-          referenceNumber: 'UTRX-7382910456',
-          note: 'Paid via UPI',
-          submittedAt: DateTime(2026, 9, 9, 10, 12),
-          verificationDate: DateTime(2026, 9, 10, 9, 45),
-          receiptNumber: 'TH-RCPT-2026-0910-204',
-          rejectionReason: null,
-          resubmissionReason: null,
-        );
-      case PaymentStatus.rejected:
-        return _record.copyWith(
-          status: status,
-          method: PaymentMethod.cash,
-          paidAmount: 12000,
-          paymentDate: DateTime(2026, 9, 5),
-          rejectionReason: 'The owner could not find the cash payment at the property. Please confirm the amount and the person who collected it, then resubmit.',
-          resubmissionReason: null,
-          verificationDate: null,
-          receiptNumber: null,
-        );
-      case PaymentStatus.resubmissionRequired:
-        return _record.copyWith(
-          status: status,
-          method: PaymentMethod.online,
-          paidAmount: 12000,
-          paymentDate: DateTime(2026, 9, 6),
-          referenceNumber: 'UTRX-1112223334',
-          resubmissionReason: 'The transaction reference number could not be verified. Please confirm the exact reference number from your bank/UPI app and upload a clear payment screenshot.',
-          rejectionReason: null,
-          verificationDate: null,
-          receiptNumber: null,
-        );
+  Future<void> _downloadReceipt() async {
+    if (_downloading || _record == null) return;
+    setState(() => _downloading = true);
+    try {
+      await downloadRentReceiptPdf(_bill);
+      if (!mounted) return;
+      _showSnack('Receipt downloaded');
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack('Could not download receipt. Please try again.', isError: true);
+    } finally {
+      if (mounted) setState(() => _downloading = false);
     }
   }
 
@@ -1274,18 +1359,20 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
   }
 
   Future<void> _runPaymentFlow(PaymentMethod method, {required bool resubmitting}) async {
+    if (_record == null) return;
     if (method == PaymentMethod.cash) {
       final result = await Navigator.push<PaymentRecord>(
         context,
         MaterialPageRoute(
           builder: (_) => CashPaymentScreen(
-            baseRecord: _record,
+            baseRecord: _record!,
             isResubmission: resubmitting,
           ),
         ),
       );
       if (result != null && mounted) {
         setState(() => _record = result);
+        await _load(showSpinner: false);
       }
       return;
     }
@@ -1294,26 +1381,21 @@ class _RentPaymentScreenState extends State<RentPaymentScreen> {
       context,
       MaterialPageRoute(
         builder: (_) => OnlinePaymentScreen(
-          baseRecord: _record,
+          baseRecord: _record!,
           isResubmission: resubmitting,
         ),
       ),
     );
     if (result != null && mounted) {
       setState(() => _record = result);
+      await _load(showSpinner: false);
     }
   }
 
   void _goToReceipt() {
-    final receiptRecord = _record.receiptNumber == null
-        ? _record.copyWith(
-            receiptNumber: 'TH-RCPT-${_record.year}-09-204',
-            verificationDate: _record.verificationDate ?? DateTime.now(),
-          )
-        : _record;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => RentReceiptScreen(record: receiptRecord)),
+      MaterialPageRoute(builder: (_) => RentReceiptScreen(record: _bill)),
     );
   }
 }

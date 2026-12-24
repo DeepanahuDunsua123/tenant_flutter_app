@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../models/move_out_model.dart';
 import '../../models/payment_model.dart';
+import '../../services/api_client.dart';
+import '../../services/payment_service.dart';
 import '../../services/rent_receipt_pdf_service.dart';
+import '../../services/session_manager.dart';
 import '../../utils/app_colors.dart';
 import 'rent_receipt_screen.dart';
 
@@ -18,7 +20,9 @@ class RentReceiptDownloadScreen extends StatefulWidget {
 }
 
 class _RentReceiptDownloadScreenState extends State<RentReceiptDownloadScreen> {
-  late final List<PaymentRecord> _receipts;
+  List<PaymentRecord> _receipts = const [];
+  bool _loading = true;
+  String? _error;
 
   String? _busyKey;
   bool _bulkBusy = false;
@@ -26,11 +30,53 @@ class _RentReceiptDownloadScreenState extends State<RentReceiptDownloadScreen> {
   @override
   void initState() {
     super.initState();
-    _receipts = seedPaymentLedger()
-        .where((record) => record.status == PaymentStatus.rentPaid)
-        .toList()
-        .reversed
-        .toList();
+    _load(showSpinner: false);
+  }
+
+  Future<void> _load({bool showSpinner = true}) async {
+    if (showSpinner && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final ledger = await PaymentService.instance.fetchLedger();
+      if (!mounted) return;
+      final paid = ledger.paidPayments.toList()
+        ..sort((a, b) {
+          final am = a.month;
+          final bm = b.month;
+          if (am != null && bm != null && am != bm) {
+            return bm.compareTo(am);
+          }
+          return b.dueDate.compareTo(a.dueDate);
+        });
+      setState(() {
+        _receipts = paid;
+        _loading = false;
+        _error = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to load receipts. Please try again.';
+      });
+    }
   }
 
   String _key(PaymentRecord record) => '${record.monthLabel}-${record.year}';
@@ -122,56 +168,148 @@ class _RentReceiptDownloadScreenState extends State<RentReceiptDownloadScreen> {
         child: Column(
           children: [
             _buildHeader(),
-            Expanded(
-              child: _receipts.isEmpty
-                  ? _buildEmptyState()
-                  : SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 30),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildSummaryCard(),
-                          const SizedBox(height: 22),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Select Month',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                              Text(
-                                '${_receipts.length} receipts',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 12,
-                                  color: AppColors.textHint,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Tap a month to preview, or download the PDF directly.',
-                            style: GoogleFonts.poppins(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          for (final record in _receipts)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: _buildReceiptTile(record),
-                            ),
-                          const SizedBox(height: 8),
-                          _buildDownloadAllButton(),
-                        ],
-                      ),
-                    ),
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading && _receipts.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircularProgressIndicator(color: AppColors.primary),
+            SizedBox(height: 14),
+            Text('Loading receipts...'),
+          ],
+        ),
+      );
+    }
+    if (_error != null && _receipts.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 40,
+                  color: AppColors.error,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Unable to load receipts',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'Try Again',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_receipts.isEmpty) {
+      return RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: () => _load(showSpinner: false),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(height: 480, child: _buildEmptyState()),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: () => _load(showSpinner: false),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 30),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildSummaryCard(),
+            const SizedBox(height: 22),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Select Month',
+                  style: GoogleFonts.poppins(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  '${_receipts.length} receipts',
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: AppColors.textHint,
+                  ),
+                ),
+              ],
             ),
+            const SizedBox(height: 4),
+            Text(
+              'Tap a month to preview, or download the PDF directly.',
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final record in _receipts)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _buildReceiptTile(record),
+              ),
+            const SizedBox(height: 8),
+            _buildDownloadAllButton(),
           ],
         ),
       ),
@@ -370,7 +508,11 @@ class _RentReceiptDownloadScreenState extends State<RentReceiptDownloadScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      record.monthLabel.substring(0, 3).toUpperCase(),
+                      record.monthLabel.length >= 3
+                          ? record.monthLabel.substring(0, 3).toUpperCase()
+                          : record.monthLabel.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
