@@ -24,6 +24,7 @@ class IssueService {
     required IssueCategory category,
     required IssuePriority priority,
     String? subject,
+    String? customCategory,
     String? location,
     List<String> photoPaths = const [],
   }) async {
@@ -38,7 +39,11 @@ class IssueService {
       ApiConfig.issues,
       fields: {
         'message': message,
-        'category': _categoryKey(category),
+        'category': customCategory != null && customCategory.isNotEmpty
+            ? customCategory
+            : _categoryKey(category),
+        if (customCategory != null && customCategory.isNotEmpty)
+          'custom_category': customCategory,
         'priority': _priorityKey(priority),
         if (subject != null && subject.isNotEmpty) 'subject': subject,
         if (location != null && location.isNotEmpty) 'location': location,

@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/move_out_model.dart';
 import '../../models/payment_model.dart';
+import '../../services/api_client.dart';
+import '../../services/dashboard_service.dart';
+import '../../services/move_out_service.dart';
+import '../../services/session_manager.dart';
 import '../../utils/app_colors.dart';
 import 'move_out_status_screen.dart';
 
@@ -20,6 +24,20 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
   bool _acknowledged = false;
   bool _submitting = false;
 
+  bool _loading = true;
+  String? _error;
+  bool _canRequest = false;
+  String? _eligibilityReason;
+  MoveOutRequest? _latest;
+  int _minNoticeDays = 30;
+  DateTime? _earliestDate;
+
+  String _tenantName = '';
+  String _roomNumber = '';
+  String _propertyAddress = '';
+  double _monthlyRent = 0;
+  DateTime? _moveInDate;
+
   final List<Map<String, String>> _reasons = [
     {'label': 'Relocating to another city', 'icon': 'Icons.location_city'},
     {'label': 'Job / work relocation', 'icon': 'Icons.business_center'},
@@ -29,24 +47,93 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
     {'label': 'Other', 'icon': 'Icons.more_horiz'},
   ];
 
-  static const _tenantName = 'Aarav Sharma';
-  static const _tenantPhone = '+91 98765 43210';
-  static const _roomNumber = 'Room 204';
-  static const _propertyAddress = '123 Main Street, Apt 204';
-  static const _monthlyRent = 12000.0;
-  static final _moveInDate = DateTime(2025, 9, 1);
+  @override
+  void initState() {
+    super.initState();
+    _load(showSpinner: false);
+  }
 
-  int get _noticeDays =>
-      _requestedDate == null ? 0 : _requestedDate!.difference(DateTime.now()).inDays;
+  DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  Future<void> _load({bool showSpinner = true}) async {
+    if (showSpinner && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final overview = await MoveOutService.instance.fetchOverview();
+      DashboardData? dashboard;
+      if (overview.latest == null) {
+        dashboard = await DashboardService.instance.fetchDashboard();
+      }
+      if (!mounted) return;
+      final latest = overview.latest;
+      setState(() {
+        _latest = latest;
+        _canRequest = overview.canRequest;
+        _eligibilityReason = overview.eligibilityReason;
+        _minNoticeDays = overview.minNoticeDays;
+        _earliestDate = overview.earliestMoveOutDate;
+        if (latest != null) {
+          _tenantName = latest.tenantName;
+          _roomNumber = latest.roomNumber;
+          _propertyAddress = latest.propertyAddress;
+          _monthlyRent = latest.monthlyRent;
+          _moveInDate = latest.moveInDate;
+        } else if (dashboard != null) {
+          _tenantName = dashboard.tenantName;
+          _roomNumber = dashboard.roomLabel;
+          _propertyAddress = dashboard.propertyAddress;
+          _monthlyRent = dashboard.monthlyRent;
+          _moveInDate = dashboard.moveInDate;
+        }
+        _loading = false;
+        _error = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to load move-out details. Please try again.';
+      });
+    }
+  }
+
+  int get _noticeDays {
+    if (_requestedDate == null) return 0;
+    return _dateOnly(_requestedDate!).difference(_dateOnly(DateTime.now())).inDays;
+  }
 
   Future<void> _pickDate() async {
-    final now = DateTime.now();
-    final firstAllowed = now.add(const Duration(days: 30));
+    final now = _dateOnly(DateTime.now());
+    final minDays = _minNoticeDays > 0 ? _minNoticeDays : 30;
+    final firstAllowed = _earliestDate != null
+        ? _dateOnly(_earliestDate!)
+        : now.add(Duration(days: minDays));
+    final lastAllowed = now.add(const Duration(days: 365));
+    var initial = _requestedDate ?? firstAllowed;
+    if (initial.isBefore(firstAllowed)) initial = firstAllowed;
+    if (initial.isAfter(lastAllowed)) initial = lastAllowed;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _requestedDate ?? firstAllowed,
+      initialDate: initial,
       firstDate: firstAllowed,
-      lastDate: now.add(const Duration(days: 365)),
+      lastDate: lastAllowed,
       helpText: 'Select preferred move-out date',
     );
     if (picked != null) {
@@ -55,17 +142,22 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
   }
 
   void _toast(String message, Color color) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: GoogleFonts.poppins()),
-        backgroundColor: color,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: GoogleFonts.poppins()),
+          backgroundColor: color,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      );
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     if (_requestedDate == null) {
       _toast('Please select a preferred move-out date', AppColors.error);
@@ -80,20 +172,34 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
       return;
     }
     setState(() => _submitting = true);
-    Future.delayed(const Duration(milliseconds: 1200), () {
-      if (!mounted) return;
-      final request = MoveOutStore.instance.submitRequest(
-        tenantName: _tenantName,
-        tenantPhone: _tenantPhone,
-        roomNumber: _roomNumber,
-        propertyAddress: _propertyAddress,
-        monthlyRent: _monthlyRent,
-        moveInDate: _moveInDate,
+    try {
+      final request = await MoveOutService.instance.submitRequest(
         requestedMoveOutDate: _requestedDate!,
         reason: _reason!,
       );
+      if (!mounted) return;
+      setState(() => _submitting = false);
       _showSuccess(request);
-    });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() => _submitting = false);
+      _toast(e.message, AppColors.error);
+      // The server may have rejected because a request already exists.
+      if (e.statusCode == 409) {
+        await _load(showSpinner: false);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      _toast('Unable to submit move-out request. Please try again.', AppColors.error);
+    }
   }
 
   void _showSuccess(MoveOutRequest request) {
@@ -190,72 +296,275 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
         child: Column(
           children: [
             _buildHeader(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildIntakeCard(),
-                      const SizedBox(height: 16),
-                      _buildDateCard(),
-                      const SizedBox(height: 16),
-                      _buildReasonCard(),
-                      const SizedBox(height: 16),
-                      _buildNoticeCard(),
-                      const SizedBox(height: 22),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 54,
-                        child: ElevatedButton.icon(
-                          onPressed: _submitting ? null : _submit,
-                          icon: _submitting
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2.5,
-                                  ),
-                                )
-                              : const Icon(Icons.logout_rounded, size: 20),
-                          label: Text(
-                            _submitting ? 'Submitting...' : 'Submit Move-Out Request',
-                            style: GoogleFonts.poppins(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(15),
-                            ),
-                            elevation: 3,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'By submitting, the owner will be notified immediately. Your tenancy and payment history will always be preserved.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.poppins(
-                          fontSize: 11.5,
-                          height: 1.4,
-                          color: AppColors.textHint,
-                        ),
-                      ),
-                      const SizedBox(height: 30),
-                    ],
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircularProgressIndicator(color: AppColors.primary),
+            SizedBox(height: 14),
+            Text('Loading move-out details...'),
+          ],
+        ),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 40,
+                  color: AppColors.error,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Unable to load move-out details',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'Try Again',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (!_canRequest) {
+      return _buildUnavailableView();
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildIntakeCard(),
+            const SizedBox(height: 16),
+            _buildDateCard(),
+            const SizedBox(height: 16),
+            _buildReasonCard(),
+            const SizedBox(height: 16),
+            _buildNoticeCard(),
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              height: 54,
+              child: ElevatedButton.icon(
+                onPressed: _submitting ? null : _submit,
+                icon: _submitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2.5,
+                        ),
+                      )
+                    : const Icon(Icons.logout_rounded, size: 20),
+                label: Text(
+                  _submitting ? 'Submitting...' : 'Submit Move-Out Request',
+                  style: GoogleFonts.poppins(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  elevation: 3,
+                ),
+              ),
             ),
+            const SizedBox(height: 12),
+            Text(
+              'By submitting, the owner will be notified immediately. Your tenancy and payment history will always be preserved.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 11.5,
+                height: 1.4,
+                color: AppColors.textHint,
+              ),
+            ),
+            const SizedBox(height: 30),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildUnavailableView() {
+    final latest = _latest;
+    final hasRequest = latest != null;
+    final title = hasRequest
+        ? 'You already have a move-out request'
+        : 'Move-out request unavailable';
+    final reason = _eligibilityReason ??
+        (hasRequest
+            ? 'Your ${latest.status.label.toLowerCase()} request is being processed.'
+            : 'You need an active room assignment to submit a move-out request.');
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: (hasRequest
+                            ? latest.status.color
+                            : AppColors.textHint)
+                        .withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    hasRequest
+                        ? Icons.hourglass_top_rounded
+                        : Icons.info_outline_rounded,
+                    size: 32,
+                    color: hasRequest ? latest.status.color : AppColors.textHint,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  reason,
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.poppins(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                if (hasRequest) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: latest.status.background,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      latest.status.label,
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: latest.status.color,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton.icon(
+                      onPressed: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                MoveOutStatusScreen(request: latest),
+                          ),
+                        );
+                        if (mounted) await _load(showSpinner: false);
+                      },
+                      icon: const Icon(Icons.timeline_rounded, size: 19),
+                      label: Text(
+                        'View Request Status',
+                        style: GoogleFonts.poppins(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -326,11 +635,23 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _intakeRow(Icons.person_rounded, 'Tenant', _tenantName),
+          _intakeRow(
+            Icons.person_rounded,
+            'Tenant',
+            _tenantName.isEmpty ? '-' : _tenantName,
+          ),
           const SizedBox(height: 12),
-          _intakeRow(Icons.meeting_room_rounded, 'Room', _roomNumber),
+          _intakeRow(
+            Icons.meeting_room_rounded,
+            'Room',
+            _roomNumber.isEmpty ? '-' : _roomNumber,
+          ),
           const SizedBox(height: 12),
-          _intakeRow(Icons.location_on_outlined, 'Property', _propertyAddress),
+          _intakeRow(
+            Icons.location_on_outlined,
+            'Property',
+            _propertyAddress.isEmpty ? '-' : _propertyAddress,
+          ),
           const SizedBox(height: 12),
           _intakeRow(
             Icons.currency_rupee_rounded,
@@ -341,7 +662,7 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
           _intakeRow(
             Icons.calendar_month_rounded,
             'Move-In Date',
-            formatDateLabel(_moveInDate),
+            _moveInDate == null ? '-' : formatDateLabel(_moveInDate!),
           ),
         ],
       ),
@@ -406,7 +727,7 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Minimum 30 days notice from today',
+            'Minimum $_minNoticeDays days notice from today',
             style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.textHint),
           ),
           const SizedBox(height: 12),
@@ -595,7 +916,7 @@ class _MoveOutRequestScreenState extends State<MoveOutRequestScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'I understand the ${_requestedDate == null ? '30-day' : '$_noticeDays-day'} notice period and will vacate on the requested date.',
+                    'I understand the ${_requestedDate == null ? '$_minNoticeDays-day' : '$_noticeDays-day'} notice period and will vacate on the requested date.',
                     style: GoogleFonts.poppins(
                       fontSize: 12,
                       height: 1.4,

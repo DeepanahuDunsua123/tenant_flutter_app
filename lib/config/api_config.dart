@@ -19,6 +19,11 @@ class ApiConfig {
   static const String updateProfile = '$baseUrl/tenant-update-profile.php';
   static const String announcements = '$baseUrl/tenant-announcements.php';
   static const String issues = '$baseUrl/tenant-issues.php';
+  static const String dashboard = '$baseUrl/tenant-dashboard.php';
+  static const String payments = '$baseUrl/tenant-payments.php';
+  static const String moveOut = '$baseUrl/tenant-moveout.php';
+  static const String notifications = '$baseUrl/tenant-notifications.php';
+  static const String ownerInfo = '$baseUrl/get_owner_info.php';
 
   // Multipart field names used by tenant-update-profile.php.
   // If the backend expects different names, change them here.

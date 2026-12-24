@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../models/owner_info.dart';
 import '../../models/payment_model.dart';
+import '../../services/api_client.dart';
+import '../../services/payment_service.dart';
+import '../../services/session_manager.dart';
 import '../../utils/app_colors.dart';
 
 class OnlinePaymentScreen extends StatefulWidget {
@@ -26,20 +30,96 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
   late final TextEditingController _refController;
 
   bool _isLoading = false;
-  bool _submitted = false;
+  PaymentRecord? _submittedRecord;
   int _step = 0;
   String? _proofPath;
+
+  // Latest owner profile from get_owner_info.php. When the request fails or
+  // the owner has not configured the details yet, the screen falls back to
+  // the owner fields already present on the payment record.
+  OwnerInfo? _ownerInfo;
+  bool _ownerLoading = true;
+  bool _ownerLoadFailed = false;
 
   @override
   void initState() {
     super.initState();
+    // Transaction reference is numeric-only: strip any non-digit characters
+    // from a previously saved reference before showing it in the field.
+    final initialRef = (widget.baseRecord.referenceNumber ?? '')
+        .replaceAll(RegExp(r'[^0-9]'), '');
     _refController = TextEditingController(
-      text: widget.baseRecord.referenceNumber ?? '',
+      text: initialRef.length > 30 ? initialRef.substring(0, 30) : initialRef,
     );
-    _proofPath = widget.baseRecord.proofPath;
+    // Only a freshly picked local file can be uploaded; any previously
+    // submitted proof is previewed from its server URL.
+    _proofPath = null;
     if (widget.isResubmission && _refController.text.isNotEmpty) {
       _step = 1;
     }
+    _loadOwnerInfo();
+  }
+
+  Future<void> _loadOwnerInfo() async {
+    if (!_ownerLoading && mounted) {
+      setState(() {
+        _ownerLoading = true;
+        _ownerLoadFailed = false;
+      });
+    }
+    try {
+      final info = await PaymentService.instance.fetchOwnerInfo();
+      if (!mounted) return;
+      setState(() {
+        _ownerInfo = info;
+        _ownerLoading = false;
+        _ownerLoadFailed = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() {
+        _ownerLoading = false;
+        _ownerLoadFailed = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _ownerLoading = false;
+        _ownerLoadFailed = true;
+      });
+    }
+  }
+
+  String get _ownerName {
+    final fromApi = _ownerInfo?.ownerName.trim() ?? '';
+    if (fromApi.isNotEmpty) return fromApi;
+    return widget.baseRecord.ownerName?.trim() ?? '';
+  }
+
+  String get _ownerUpiMobile {
+    final fromApi = _ownerInfo?.ownerUpiMobile.trim() ?? '';
+    if (fromApi.isNotEmpty) return fromApi;
+    final ownerMobile = _ownerInfo?.ownerMobile.trim() ?? '';
+    if (ownerMobile.isNotEmpty) return ownerMobile;
+    return widget.baseRecord.ownerMobile?.trim() ?? '';
+  }
+
+  String get _ownerUpiId {
+    final fromApi = _ownerInfo?.ownerUpiId.trim() ?? '';
+    if (fromApi.isNotEmpty) return fromApi;
+    return widget.baseRecord.ownerUpiId?.trim() ?? '';
+  }
+
+  double _payable(PaymentRecord base) {
+    final remaining = base.remainingDue ?? base.amountDue;
+    return remaining > 0 ? remaining : base.amountDue;
   }
 
   @override
@@ -49,27 +129,36 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: GoogleFonts.poppins()),
-        backgroundColor: Colors.red.shade400,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: GoogleFonts.poppins()),
+          backgroundColor: Colors.red.shade400,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      );
   }
 
-  void _copyOwnerNumber() {
-    final number = widget.baseRecord.ownerMobile ?? '';
-    Clipboard.setData(ClipboardData(text: number));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Owner number copied', style: GoogleFonts.poppins()),
-        backgroundColor: AppColors.success,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+  void _copyToClipboard(String value, String message) {
+    final text = value.trim();
+    if (text.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: GoogleFonts.poppins()),
+          backgroundColor: AppColors.success,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
   }
 
   Future<void> _pickProof(ImageSource source) async {
@@ -162,8 +251,14 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
     }
   }
 
-  void _submitProof() {
-    final ref = _refController.text.trim();
+  Future<void> _submitProof() async {
+    final base = widget.baseRecord;
+    final billId = base.billId;
+    if (billId == null) {
+      _showError('This bill cannot be paid right now. Please refresh and try again.');
+      return;
+    }
+    final ref = _refController.text.replaceAll(RegExp(r'[^0-9]'), '');
 
     if (ref.isEmpty) {
       _showError('Please enter the transaction reference number');
@@ -177,42 +272,58 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
       _showError('Please upload the payment screenshot');
       return;
     }
+    final amount = _payable(base);
+    if (amount <= 0) {
+      _showError('This bill has no remaining amount due.');
+      return;
+    }
 
     FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
 
-    Future.delayed(const Duration(seconds: 2), () {
+    try {
+      final updated = await PaymentService.instance.submitPayment(
+        billId: billId,
+        method: PaymentMethod.online,
+        amount: amount,
+        paymentDate: DateTime.now(),
+        referenceNumber: ref,
+        proofPath: _proofPath,
+      );
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _submitted = true;
+        _submittedRecord = updated;
       });
-    });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() => _isLoading = false);
+      _showError(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showError('Unable to submit payment proof. Please try again.');
+    }
   }
 
-  void _done() {
-    final result = widget.baseRecord.copyWith(
-      status: PaymentStatus.pendingVerification,
-      method: PaymentMethod.online,
-      paidAmount: widget.baseRecord.amountDue,
-      paymentDate: widget.baseRecord.paymentDate ?? DateTime.now(),
-      referenceNumber: _refController.text.trim(),
-      proofPath: _proofPath,
-      submittedAt: DateTime.now(),
-      verificationDate: null,
-      rejectionReason: null,
-      resubmissionReason: null,
-      receiptNumber: null,
-    );
-    Navigator.pop(context, result);
+  void _done(PaymentRecord record) {
+    Navigator.pop(context, record);
   }
 
   String _formatAmount(double value) => formatRupees(value);
 
   @override
   Widget build(BuildContext context) {
-    if (_submitted) {
-      return _buildConfirmation();
+    final submitted = _submittedRecord;
+    if (submitted != null) {
+      return _buildConfirmation(submitted);
     }
     final base = widget.baseRecord;
     return Scaffold(
@@ -467,7 +578,7 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
             ),
           ),
           Text(
-            _formatAmount(base.amountDue),
+            _formatAmount(_payable(base)),
             style: GoogleFonts.poppins(
               fontSize: 22,
               fontWeight: FontWeight.bold,
@@ -480,7 +591,13 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
   }
 
   Widget _buildOwnerCard() {
-    final base = widget.baseRecord;
+    final name = _ownerName;
+    final upiMobile = _ownerUpiMobile;
+    final upiId = _ownerUpiId;
+    final hasAnyValue =
+        name.isNotEmpty || upiMobile.isNotEmpty || upiId.isNotEmpty;
+    final showInitialLoader = _ownerLoading && !hasAnyValue;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
@@ -498,77 +615,197 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Pay to Owner',
-            style: GoogleFonts.poppins(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 14),
           Row(
             children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
+              Text(
+                'Pay to Owner',
+                style: GoogleFonts.poppins(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
                 ),
-                child: const Icon(Icons.person_rounded, color: AppColors.primary, size: 24),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      base.ownerName ?? 'Property Owner',
+              const Spacer(),
+              if (_ownerLoading)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.primary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (showInitialLoader)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Loading owner details...',
+                    style: GoogleFonts.poppins(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            _buildOwnerInfoRow(
+              icon: Icons.person_rounded,
+              label: 'Owner Name *',
+              value: name,
+              copiedMessage: 'Owner name copied',
+            ),
+            const SizedBox(height: 8),
+            _buildOwnerInfoRow(
+              icon: Icons.phone_android_rounded,
+              label: 'UPI Mobile Number *',
+              value: upiMobile,
+              copiedMessage: 'UPI mobile number copied',
+            ),
+            const SizedBox(height: 8),
+            _buildOwnerInfoRow(
+              icon: Icons.alternate_email_rounded,
+              label: 'UPI ID *',
+              value: upiId,
+              copiedMessage: 'UPI ID copied',
+            ),
+            if (_ownerLoadFailed) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    size: 16,
+                    color: AppColors.warning,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Could not refresh owner details from the server.',
                       style: GoogleFonts.poppins(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
                       ),
                     ),
-                    Text(
-                      base.ownerMobile ?? '',
+                  ),
+                  TextButton(
+                    onPressed: _ownerLoading ? null : _loadOwnerInfo,
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.primary,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      'Retry',
                       style: GoogleFonts.poppins(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.textSecondary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOwnerInfoRow({
+    required IconData icon,
+    required String label,
+    required String value,
+    required String copiedMessage,
+  }) {
+    final text = value.trim();
+    final hasValue = text.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 19, color: AppColors.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  hasValue ? text : 'Not available',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: hasValue ? AppColors.textPrimary : AppColors.textHint,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (hasValue) ...[
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: () => _copyToClipboard(text, copiedMessage),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.copy_rounded, size: 15, color: AppColors.primary),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Copy',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
                       ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: GestureDetector(
-                  onTap: _copyOwnerNumber,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.copy_rounded, size: 16, color: AppColors.primary),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Copy',
-                        style: GoogleFonts.poppins(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
@@ -577,7 +814,7 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
   Widget _buildInstructionsCard() {
     const instructions = [
       'Open your UPI app or bank app',
-      'Send this month\'s rent to the owner number above',
+      'Send this month\'s rent to the owner UPI ID or UPI mobile number above',
       'Use the exact amount shown above',
       'Take a clear screenshot of the successful payment',
       'Tap "I\'ve Made the Payment" to continue',
@@ -675,7 +912,7 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Payment of ${_formatAmount(base.amountDue)} sent. Now submit your payment details & proof.',
+                  'Payment of ${_formatAmount(_payable(base))} sent. Now submit your payment details & proof.',
                   style: GoogleFonts.poppins(
                     fontSize: 13,
                     height: 1.4,
@@ -715,10 +952,15 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
               const SizedBox(height: 8),
               TextField(
                 controller: _refController,
-                keyboardType: TextInputType.text,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(30),
+                ],
+                textInputAction: TextInputAction.done,
                 style: GoogleFonts.poppins(fontSize: 14.5, fontWeight: FontWeight.w500),
                 decoration: InputDecoration(
-                  hintText: 'e.g. UPI / bank transaction ID',
+                  hintText: 'e.g. 12-digit UPI transaction number',
                   hintStyle: GoogleFonts.poppins(fontSize: 13, color: AppColors.textHint),
                   prefixIcon: const Icon(Icons.tag_rounded, size: 22, color: AppColors.textHint),
                   filled: true,
@@ -796,7 +1038,7 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
 
   Widget _buildProofPicker() {
     if (_proofPath == null) {
-      return GestureDetector(
+      final picker = GestureDetector(
         onTap: _showProofOptions,
         child: Container(
           width: double.infinity,
@@ -845,6 +1087,43 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
             ],
           ),
         ),
+      );
+      final existingUrl = widget.baseRecord.proofUrl;
+      if (existingUrl == null || existingUrl.isEmpty) return picker;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Image.network(
+              existingUrl,
+              height: 170,
+              width: double.infinity,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => Container(
+                height: 170,
+                width: double.infinity,
+                color: AppColors.background,
+                alignment: Alignment.center,
+                child: const Icon(
+                  Icons.broken_image_outlined,
+                  size: 40,
+                  color: AppColors.textHint,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Previously submitted screenshot. Upload a new one to resubmit.',
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              color: AppColors.textHint,
+            ),
+          ),
+          const SizedBox(height: 10),
+          picker,
+        ],
       );
     }
 
@@ -910,7 +1189,8 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
     );
   }
 
-  Widget _buildConfirmation() {
+  Widget _buildConfirmation(PaymentRecord record) {
+    final proofUrl = record.proofUrl;
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -964,12 +1244,16 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
                 ),
                 child: Column(
                   children: [
-                    _summaryRow('Amount', widget.baseRecord.amountDueLabel, highlight: true),
+                    _summaryRow(
+                      'Amount',
+                      formatRupees(record.paidAmount ?? record.amountDue),
+                      highlight: true,
+                    ),
                     _summaryRow(
                       'Reference No.',
-                      _refController.text.trim(),
+                      record.referenceNumber ?? _refController.text.trim(),
                     ),
-                    if (_proofPath != null)
+                    if (_proofPath != null || (proofUrl != null && proofUrl.isNotEmpty))
                       SizedBox(
                         width: double.infinity,
                         child: Column(
@@ -978,29 +1262,32 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
                             const SizedBox(height: 8),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: Image.file(
-                                File(_proofPath!),
-                                height: 150,
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) => Container(
-                                  height: 150,
-                                  color: AppColors.background,
-                                  alignment: Alignment.center,
-                                  child: const Icon(
-                                    Icons.image_not_supported_outlined,
-                                    color: AppColors.textHint,
-                                    size: 32,
-                                  ),
-                                ),
-                              ),
+                              child: _proofPath != null
+                                  ? Image.file(
+                                      File(_proofPath!),
+                                      height: 150,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stackTrace) =>
+                                          _confirmationProofFallback(),
+                                    )
+                                  : Image.network(
+                                      proofUrl!,
+                                      height: 150,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stackTrace) =>
+                                          _confirmationProofFallback(),
+                                    ),
                             ),
                           ],
                         ),
                       ),
-                    _summaryRow('Method', 'Direct Online Payment'),
+                    _summaryRow(
+                      'Method',
+                      record.method?.label ?? PaymentMethod.online.label,
+                    ),
                     _summaryRow(
                       'Status',
-                      'Pending Verification',
+                      record.status.label,
                       statusColor: AppColors.warning,
                       bold: true,
                     ),
@@ -1012,7 +1299,7 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
                 width: double.infinity,
                 height: 55,
                 child: ElevatedButton(
-                  onPressed: _done,
+                  onPressed: () => _done(record),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
@@ -1031,6 +1318,19 @@ class _OnlinePaymentScreenState extends State<OnlinePaymentScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _confirmationProofFallback() {
+    return Container(
+      height: 150,
+      color: AppColors.background,
+      alignment: Alignment.center,
+      child: const Icon(
+        Icons.image_not_supported_outlined,
+        color: AppColors.textHint,
+        size: 32,
       ),
     );
   }

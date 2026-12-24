@@ -21,6 +21,7 @@ dependencies:
   http: ^1.2.2
   shared_preferences: ^2.3.3
   image: ^4.13.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

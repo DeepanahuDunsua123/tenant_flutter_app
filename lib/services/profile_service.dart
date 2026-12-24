@@ -3,6 +3,25 @@ import '../utils/image_compressor.dart';
 import 'api_client.dart';
 import 'session_manager.dart';
 
+/// Converts an uploaded profile image path into a URL under the tenant app.
+String? resolveTenantProfileImageUrl(dynamic value) {
+  if (value is! String || value.trim().isEmpty) return null;
+
+  final path = value.trim().replaceAll('\\', '/');
+  final parsed = Uri.tryParse(path);
+  if (parsed != null && (parsed.scheme == 'http' || parsed.scheme == 'https')) {
+    return path;
+  }
+  if (parsed?.hasScheme ?? false) return null;
+
+  final base = Uri.parse(ApiConfig.baseUrl);
+  final appRoot = base.replace(path: '${base.path}/').resolve('../');
+  if (path.startsWith('/tenant/')) {
+    return base.replace(path: path).toString();
+  }
+  return appRoot.resolve(path.replaceFirst(RegExp(r'^/+'), '')).toString();
+}
+
 /// Tenant profile returned by `tenant-profile.php`.
 class TenantProfile {
   final Map<String, dynamic> data;
@@ -39,6 +58,15 @@ class TenantProfile {
     if (value is String && value.isNotEmpty) return value;
     return null;
   }
+
+  /// Absolute URL of the selfie uploaded during verification (used as the
+  /// tenant's profile image).
+  String? get selfieImageUrl {
+    final t = tenant;
+    return resolveTenantProfileImageUrl(t['selfie_image_url']) ??
+        resolveTenantProfileImageUrl(t['profile_image_url']) ??
+        resolveTenantProfileImageUrl(t['selfie_image']);
+  }
 }
 
 /// Reads the authenticated tenant's profile from the API.
@@ -60,6 +88,24 @@ class ProfileService {
     return const TenantProfile({});
   }
 
+  /// Updates the logged-in tenant's editable profile fields through
+  /// `tenant-update-profile.php` (email is used for OTP login and cannot be
+  /// changed here). Returns the refreshed profile payload.
+  Future<TenantProfile> updateProfile({
+    required String name,
+    required String phone,
+    String? emergencyContact,
+  }) async {
+    final json = await ApiClient.instance.post(ApiConfig.updateProfile, {
+      'name': name,
+      'phone': phone,
+      'emergency_contact': emergencyContact?.trim() ?? '',
+    });
+    final data = json['data'];
+    if (data is Map<String, dynamic>) return TenantProfile(data);
+    return const TenantProfile({});
+  }
+
   /// Uploads the ID document + selfie to `tenant-profile.php` (POST).
   ///
   /// This is the first-time verification endpoint; the server only accepts
@@ -78,14 +124,8 @@ class ProfileService {
 
     await ApiClient.instance.postMultipart(
       ApiConfig.profile,
-      fields: {
-        'id_proof_type': idProofType,
-        'id_proof_number': idProofNumber,
-      },
-      files: {
-        'id_proof_image': idProof,
-        'selfie': selfie,
-      },
+      fields: {'id_proof_type': idProofType, 'id_proof_number': idProofNumber},
+      files: {'id_proof_image': idProof, 'selfie': selfie},
     );
     await SessionManager.setLoggedIn(true);
   }

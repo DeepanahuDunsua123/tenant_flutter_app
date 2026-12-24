@@ -5,7 +5,6 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../models/payment_model.dart';
-import '../utils/tenant_details.dart';
 
 final pw.Font _base = pw.Font.helvetica();
 final pw.Font _bold = pw.Font.helveticaBold();
@@ -19,8 +18,34 @@ const PdfColor _success = PdfColor.fromInt(0xFF10B981);
 const PdfColor _softPrimary = PdfColor.fromInt(0xFFF1F0FF);
 const PdfColor _softSuccess = PdfColor.fromInt(0xFFECFDF5);
 
-String _rs(num value) =>
-    'Rs ${value.toStringAsFixed(2).replaceAll(RegExp(r'\.00$'), '')}';
+/// Formats [value] as `Rs 1,23,456` (Indian digit grouping, decimals only
+/// when non-zero). The Rupee glyph is avoided because the built-in Helvetica
+/// PDF font has no Unicode support.
+String _rs(num value) {
+  final negative = value < 0;
+  final fixed = value.abs().toStringAsFixed(2);
+  final parts = fixed.split('.');
+  final whole = parts[0];
+  final fraction = parts[1];
+
+  String grouped;
+  if (whole.length <= 3) {
+    grouped = whole;
+  } else {
+    final last3 = whole.substring(whole.length - 3);
+    var rest = whole.substring(0, whole.length - 3);
+    final chunks = <String>[];
+    while (rest.length > 2) {
+      chunks.insert(0, rest.substring(rest.length - 2));
+      rest = rest.substring(0, rest.length - 2);
+    }
+    if (rest.isNotEmpty) chunks.insert(0, rest);
+    grouped = '${chunks.join(',')},$last3';
+  }
+
+  final amount = fraction == '00' ? grouped : '$grouped.$fraction';
+  return '${negative ? '-' : ''}Rs $amount';
+}
 
 String _date(DateTime d) {
   const months = [
@@ -80,8 +105,10 @@ Future<void> shareRentReceiptPdf(PaymentRecord record) async {
 }
 
 pw.Page _receiptPage(PaymentRecord record) {
-  final paidAmount = record.paidAmount ?? record.amountDue;
-  final balance = (record.amountDue - paidAmount).clamp(0, double.infinity);
+  final total = record.billTotal;
+  final paidAmount = record.paidAmount ?? total;
+  final balance = (total - paidAmount).clamp(0, double.infinity);
+  final reading = record.electricityReading;
   final generatedOn = DateTime.now();
 
   return pw.Page(
@@ -103,8 +130,11 @@ pw.Page _receiptPage(PaymentRecord record) {
                 children: [
                   _kv('Tenant', record.tenantName ?? '-'),
                   _kv('Room', record.roomName ?? '-'),
-                  _kv('Building', TenantDetails.buildingName),
-                  _kv('Address', TenantDetails.propertyAddress),
+                  _kv(
+                    'Bill No.',
+                    record.billId == null ? '-' : '#${record.billId}',
+                  ),
+                  _kv('Receipt No.', record.receiptNumber ?? '-'),
                 ],
               ),
             ),
@@ -137,8 +167,51 @@ pw.Page _receiptPage(PaymentRecord record) {
           title: 'RENT BREAKDOWN',
           children: [
             _kv('Rent Month', '${record.monthLabel} ${record.year}'),
-            _kv('Monthly Rent', _rs(record.amountDue)),
-            _kv('Amount Paid', _rs(paidAmount), emphasize: true),
+            _kv('Monthly Rent', _rs(record.rentAmount)),
+            if (record.hasBillBreakdown) ...[
+              _kv('Electricity', _rs(record.electricityAmount)),
+              if (reading != null)
+                _subRows([
+                  _kv(
+                    'Previous Reading',
+                    '${reading.previousReading.toStringAsFixed(2)} kWh',
+                    sub: true,
+                  ),
+                  _kv(
+                    'Current Reading',
+                    '${reading.currentReading.toStringAsFixed(2)} kWh',
+                    sub: true,
+                  ),
+                  _kv(
+                    'Units Consumed',
+                    '${reading.unitsConsumed.toStringAsFixed(2)} kWh',
+                    sub: true,
+                  ),
+                  _kv(
+                    'Rate',
+                    '${_rs(reading.rate)} / unit',
+                    sub: true,
+                  ),
+                ]),
+              _kv('Maintenance', _rs(record.maintenanceAmount)),
+              _kv('Other Dues', _rs(record.otherDuesAmount)),
+            ],
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(vertical: 4),
+              child: pw.Container(height: 0.7, color: _line),
+            ),
+            _kv(
+              'Total Bill',
+              _rs(total),
+              emphasize: true,
+              valueColor: _primary,
+            ),
+            _kv(
+              'Amount Paid',
+              _rs(paidAmount),
+              emphasize: true,
+              valueColor: _success,
+            ),
             _kv(
               'Balance Due',
               balance <= 0 ? 'Nil' : _rs(balance),
@@ -154,14 +227,18 @@ pw.Page _receiptPage(PaymentRecord record) {
         pw.Container(height: 0.6, color: _line),
         pw.SizedBox(height: 6),
         pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Text(
-              'This is a computer generated receipt and does not require a physical signature.',
-              style: pw.TextStyle(font: _italic, fontSize: 7.5, color: _muted),
+            pw.Expanded(
+              child: pw.Text(
+                'This is a computer generated receipt and does not require a physical signature.',
+                style: pw.TextStyle(font: _italic, fontSize: 7.5, color: _muted),
+              ),
             ),
+            pw.SizedBox(width: 10),
             pw.Text(
               'Receipt: ${record.receiptNumber ?? '-'}',
+              textAlign: pw.TextAlign.right,
               style: pw.TextStyle(font: _base, fontSize: 7.5, color: _muted),
             ),
           ],
@@ -175,53 +252,64 @@ pw.Widget _header(PaymentRecord record, DateTime generatedOn) {
   return pw.Column(
     children: [
       pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Row(
-            children: [
-              pw.Container(
-                width: 34,
-                height: 34,
-                alignment: pw.Alignment.center,
-                decoration: const pw.BoxDecoration(
-                  color: _primary,
-                  borderRadius: pw.BorderRadius.all(pw.Radius.circular(8)),
-                ),
-                child: pw.Text(
-                  'RH',
-                  style: pw.TextStyle(
-                    font: _bold,
-                    fontSize: 13,
-                    color: PdfColors.white,
+          pw.Expanded(
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
+              children: [
+                pw.Container(
+                  width: 34,
+                  height: 34,
+                  alignment: pw.Alignment.center,
+                  decoration: const pw.BoxDecoration(
+                    color: _primary,
+                    borderRadius: pw.BorderRadius.all(pw.Radius.circular(8)),
                   ),
-                ),
-              ),
-              pw.SizedBox(width: 9),
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(
-                    'Rimuksh Homes',
+                  child: pw.Text(
+                    'RR',
                     style: pw.TextStyle(
                       font: _bold,
-                      fontSize: 16,
-                      color: _primary,
+                      fontSize: 13,
+                      color: PdfColors.white,
                     ),
                   ),
-                  pw.Text(
-                    'ResideNest Rentals',
-                    style: pw.TextStyle(font: _base, fontSize: 8, color: _muted),
+                ),
+                pw.SizedBox(width: 9),
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        record.ownerName ?? 'Rent Receipt',
+                        style: pw.TextStyle(
+                          font: _bold,
+                          fontSize: 16,
+                          color: _primary,
+                        ),
+                      ),
+                      pw.SizedBox(height: 1),
+                      pw.Text(
+                        record.roomName ?? 'Rent Payment Receipt',
+                        style: pw.TextStyle(
+                          font: _base,
+                          fontSize: 8,
+                          color: _muted,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
+          pw.SizedBox(width: 12),
           pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.end,
             children: [
               pw.Text(
                 'RENT RECEIPT',
+                textAlign: pw.TextAlign.right,
                 style: pw.TextStyle(
                   font: _bold,
                   fontSize: 13,
@@ -232,10 +320,12 @@ pw.Widget _header(PaymentRecord record, DateTime generatedOn) {
               pw.SizedBox(height: 2),
               pw.Text(
                 'No: ${record.receiptNumber ?? '-'}',
+                textAlign: pw.TextAlign.right,
                 style: pw.TextStyle(font: _base, fontSize: 8.5, color: _muted),
               ),
               pw.Text(
                 'Generated: ${_date(generatedOn)}',
+                textAlign: pw.TextAlign.right,
                 style: pw.TextStyle(font: _base, fontSize: 8.5, color: _muted),
               ),
             ],
@@ -258,55 +348,61 @@ pw.Widget _monthBanner(PaymentRecord record, double paidAmount) {
       borderRadius: pw.BorderRadius.all(pw.Radius.circular(8)),
     ),
     child: pw.Row(
-      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
       crossAxisAlignment: pw.CrossAxisAlignment.center,
       children: [
-        pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Text(
-              'RENT FOR THE MONTH OF',
-              style: pw.TextStyle(
-                font: _base,
-                fontSize: 7.5,
-                color: _muted,
-                letterSpacing: 1.1,
+        pw.Expanded(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                'RENT FOR THE MONTH OF',
+                style: pw.TextStyle(
+                  font: _base,
+                  fontSize: 7.5,
+                  color: _muted,
+                  letterSpacing: 1.1,
+                ),
               ),
-            ),
-            pw.SizedBox(height: 3),
-            pw.Text(
-              '${record.monthLabel} ${record.year}'.toUpperCase(),
-              style: pw.TextStyle(
-                font: _bold,
-                fontSize: 17,
-                color: _dark,
-                letterSpacing: 0.4,
+              pw.SizedBox(height: 3),
+              pw.Text(
+                '${record.monthLabel} ${record.year}'.toUpperCase(),
+                style: pw.TextStyle(
+                  font: _bold,
+                  fontSize: 17,
+                  color: _dark,
+                  letterSpacing: 0.4,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-        pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.end,
-          children: [
-            pw.Text(
-              'AMOUNT PAID',
-              style: pw.TextStyle(
-                font: _base,
-                fontSize: 7.5,
-                color: _muted,
-                letterSpacing: 1.1,
+        pw.SizedBox(width: 12),
+        pw.Expanded(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Text(
+                'AMOUNT PAID',
+                textAlign: pw.TextAlign.right,
+                style: pw.TextStyle(
+                  font: _base,
+                  fontSize: 7.5,
+                  color: _muted,
+                  letterSpacing: 1.1,
+                ),
               ),
-            ),
-            pw.SizedBox(height: 3),
-            pw.Text(
-              _rs(paidAmount),
-              style: pw.TextStyle(
-                font: _bold,
-                fontSize: 17,
-                color: _success,
+              pw.SizedBox(height: 3),
+              pw.Text(
+                _rs(paidAmount),
+                textAlign: pw.TextAlign.right,
+                style: pw.TextStyle(
+                  font: _bold,
+                  fontSize: 17,
+                  color: _success,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     ),
@@ -323,19 +419,23 @@ pw.Widget _amountStrip(double paidAmount) {
       borderRadius: pw.BorderRadius.all(pw.Radius.circular(6)),
     ),
     child: pw.Row(
-      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
       children: [
-        pw.Text(
-          'TOTAL AMOUNT RECEIVED',
-          style: pw.TextStyle(
-            font: _bold,
-            fontSize: 9.5,
-            color: _dark,
-            letterSpacing: 0.6,
+        pw.Expanded(
+          child: pw.Text(
+            'TOTAL AMOUNT RECEIVED',
+            style: pw.TextStyle(
+              font: _bold,
+              fontSize: 9.5,
+              color: _dark,
+              letterSpacing: 0.6,
+            ),
           ),
         ),
+        pw.SizedBox(width: 12),
         pw.Text(
           _rs(paidAmount),
+          textAlign: pw.TextAlign.right,
           style: pw.TextStyle(font: _bold, fontSize: 15, color: _success),
         ),
       ],
@@ -345,31 +445,34 @@ pw.Widget _amountStrip(double paidAmount) {
 
 pw.Widget _signatureRow(PaymentRecord record) {
   return pw.Row(
-    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
     crossAxisAlignment: pw.CrossAxisAlignment.end,
     children: [
-      pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.SizedBox(height: 26),
-          pw.Container(width: 120, height: 0.8, color: _muted),
-          pw.SizedBox(height: 4),
-          pw.Text(
-            'Owner Signature',
-            style: pw.TextStyle(font: _base, fontSize: 8, color: _muted),
-          ),
-          pw.SizedBox(height: 2),
-          pw.Text(
-            record.ownerName ?? 'Property Owner',
-            style: pw.TextStyle(font: _bold, fontSize: 9, color: _dark),
-          ),
-        ],
+      pw.Expanded(
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.SizedBox(height: 26),
+            pw.Container(width: 120, height: 0.8, color: _muted),
+            pw.SizedBox(height: 4),
+            pw.Text(
+              'Owner Signature',
+              style: pw.TextStyle(font: _base, fontSize: 8, color: _muted),
+            ),
+            pw.SizedBox(height: 2),
+            pw.Text(
+              record.ownerName ?? 'Property Owner',
+              style: pw.TextStyle(font: _bold, fontSize: 9, color: _dark),
+            ),
+          ],
+        ),
       ),
+      pw.SizedBox(width: 12),
       pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.end,
         children: [
           pw.Text(
             'Status',
+            textAlign: pw.TextAlign.right,
             style: pw.TextStyle(font: _base, fontSize: 8, color: _muted),
           ),
           pw.SizedBox(height: 3),
@@ -393,6 +496,7 @@ pw.Widget _signatureRow(PaymentRecord record) {
           pw.SizedBox(height: 6),
           pw.Text(
             'Thank you for paying on time!',
+            textAlign: pw.TextAlign.right,
             style: pw.TextStyle(font: _italic, fontSize: 8, color: _muted),
           ),
         ],
@@ -431,28 +535,59 @@ pw.Widget _box({
   );
 }
 
+/// Groups related sub-rows (e.g. electricity meter readings) under a subtle
+/// left accent bar so they read as part of the parent line.
+pw.Widget _subRows(List<pw.Widget> children) {
+  return pw.Padding(
+    padding: const pw.EdgeInsets.only(left: 2, top: 1, bottom: 2),
+    child: pw.Container(
+      padding: const pw.EdgeInsets.only(left: 8),
+      decoration: const pw.BoxDecoration(
+        border: pw.Border(
+          left: pw.BorderSide(color: _line, width: 1.6),
+        ),
+      ),
+      child: pw.Column(children: children),
+    ),
+  );
+}
+
+/// Label/value row. Both sides are [pw.Expanded] so long labels or values
+/// wrap instead of overflowing, and every value shares the same right edge.
 pw.Widget _kv(
   String label,
   String value, {
   bool emphasize = false,
   PdfColor? valueColor,
+  bool sub = false,
 }) {
   return pw.Padding(
-    padding: const pw.EdgeInsets.symmetric(vertical: 2.6),
+    padding: pw.EdgeInsets.symmetric(vertical: sub ? 1.9 : 2.6),
     child: pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
-        pw.Text(
-          label,
-          style: pw.TextStyle(font: _base, fontSize: 8.8, color: _muted),
+        pw.Expanded(
+          flex: 5,
+          child: pw.Text(
+            label,
+            style: pw.TextStyle(
+              font: _base,
+              fontSize: sub ? 8.2 : 8.8,
+              color: _muted,
+            ),
+          ),
         ),
-        pw.Spacer(),
-        pw.Text(
-          value,
-          style: pw.TextStyle(
-            font: emphasize ? _bold : _base,
-            fontSize: 9,
-            color: valueColor ?? _dark,
+        pw.SizedBox(width: 10),
+        pw.Expanded(
+          flex: 6,
+          child: pw.Text(
+            value,
+            textAlign: pw.TextAlign.right,
+            style: pw.TextStyle(
+              font: emphasize ? _bold : _base,
+              fontSize: sub ? 8.4 : 9,
+              color: valueColor ?? _dark,
+            ),
           ),
         ),
       ],

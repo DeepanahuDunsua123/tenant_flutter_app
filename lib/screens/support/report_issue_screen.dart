@@ -22,6 +22,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
 
   late final TextEditingController _messageController;
   late final TextEditingController _locationController;
+  late final TextEditingController _otherCategoryController;
 
   IssueCategory _category = IssueCategory.other;
   IssuePriority _priority = IssuePriority.medium;
@@ -33,13 +34,15 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   void initState() {
     super.initState();
     _messageController = TextEditingController();
-    _locationController = TextEditingController(text: 'Room 204');
+    _locationController = TextEditingController();
+    _otherCategoryController = TextEditingController();
   }
 
   @override
   void dispose() {
     _messageController.dispose();
     _locationController.dispose();
+    _otherCategoryController.dispose();
     super.dispose();
   }
 
@@ -156,9 +159,13 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
     setState(() => _submitting = true);
 
     try {
+      final customCategory = _category == IssueCategory.other
+          ? _otherCategoryController.text.trim()
+          : '';
       final issue = await IssueService.instance.reportIssue(
         message: _messageController.text.trim(),
         category: _category,
+        customCategory: customCategory.isEmpty ? null : customCategory,
         priority: _priority,
         location: _locationController.text.trim(),
         photoPaths: _photos,
@@ -185,34 +192,8 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
     }
   }
 
-  Issue _buildIssue() {
-    final now = DateTime.now();
-    return Issue(
-      id: 'ISS-${now.millisecondsSinceEpoch}',
-      tenantName: 'Aarav Sharma',
-      room: 'Room 204',
-      message: _messageController.text.trim(),
-      photos: List.of(_photos),
-      category: _category,
-      location: _locationController.text.trim().isEmpty
-          ? 'Room 204'
-          : _locationController.text.trim(),
-      priority: _priority,
-      createdAt: now,
-      status: IssueStatus.pendingReview,
-      lastUpdated: now,
-      timeline: [
-        TimelineEvent(
-          status: IssueStatus.pendingReview,
-          timestamp: now,
-          note: 'Issue reported by tenant',
-        ),
-      ],
-    );
-  }
-
   void _done() {
-    Navigator.pop(context, _createdIssue ?? _buildIssue());
+    Navigator.pop(context, _createdIssue);
   }
 
   @override
@@ -587,6 +568,40 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
             icon: (c) => c.icon,
             onChanged: (v) => setState(() => _category = v),
           ),
+          if (_category == IssueCategory.other) ...[
+            const SizedBox(height: 10),
+            _label('Specify Category'),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _otherCategoryController,
+              textCapitalization: TextCapitalization.sentences,
+              validator: (v) => v == null || v.trim().isEmpty
+                  ? 'Please specify your category'
+                  : null,
+              style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.w500),
+              decoration: InputDecoration(
+                hintText: 'e.g. Pest control, broken lock',
+                hintStyle: GoogleFonts.poppins(fontSize: 13, color: AppColors.textHint),
+                prefixIcon: const Icon(Icons.edit_note_rounded, size: 20, color: AppColors.textHint),
+                filled: true,
+                fillColor: AppColors.background,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(13),
+                  borderSide: const BorderSide(color: AppColors.border, width: 1.2),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(13),
+                  borderSide: const BorderSide(color: AppColors.border, width: 1.2),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(13),
+                  borderSide: const BorderSide(color: AppColors.primary, width: 1.6),
+                ),
+                errorStyle: GoogleFonts.poppins(fontSize: 12),
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           _label('Room / Location'),
           const SizedBox(height: 8),
@@ -594,6 +609,8 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
             controller: _locationController,
             style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.w500),
             decoration: InputDecoration(
+              hintText: 'e.g. Kitchen, bathroom, balcony',
+              hintStyle: GoogleFonts.poppins(fontSize: 13, color: AppColors.textHint),
               prefixIcon: const Icon(Icons.location_on_outlined, size: 20, color: AppColors.textHint),
               filled: true,
               fillColor: AppColors.background,
@@ -761,8 +778,17 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
                 ),
                 child: Column(
                   children: [
-                    _successRow('Issue ID', _buildIssue().id),
-                    _successRow('Category', _category.label),
+                    _successRow(
+                      'Issue ID',
+                      _createdIssue?.id ?? '\u2014',
+                    ),
+                    _successRow(
+                      'Category',
+                      _category == IssueCategory.other &&
+                              _otherCategoryController.text.trim().isNotEmpty
+                          ? _otherCategoryController.text.trim()
+                          : _category.label,
+                    ),
                     _successRow(
                       'Status',
                       'Pending Review',

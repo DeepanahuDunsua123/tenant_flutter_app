@@ -529,7 +529,7 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
                   child: Row(
                     children: [
                       _announcementFilterChip('All', 0),
-                      _announcementFilterChip('System', 1),
+                      // _announcementFilterChip('System', 1),
                       _announcementFilterChip('Owner', 2),
                     ],
                   ),
@@ -592,7 +592,7 @@ class _MaintenanceSupportScreenState extends State<MaintenanceSupportScreen>
   Widget _announcementLegend() {
     return Row(
       children: [
-        _legend('System', AnnouncementSource.system.color),
+        // _legend('System', AnnouncementSource.system.color),
         const SizedBox(width: 14),
         _legend('Owner', AnnouncementSource.owner.color),
         const Spacer(),

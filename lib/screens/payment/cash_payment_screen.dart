@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/payment_model.dart';
+import '../../services/api_client.dart';
+import '../../services/payment_service.dart';
+import '../../services/session_manager.dart';
 import '../../utils/app_colors.dart';
 
 class CashPaymentScreen extends StatefulWidget {
@@ -23,18 +26,31 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
   late final TextEditingController _noteController;
 
   bool _isLoading = false;
-  bool _submitted = false;
+  PaymentRecord? _submittedRecord;
   DateTime? _paymentDate;
 
   @override
   void initState() {
     super.initState();
     final initial = widget.baseRecord;
+    final remaining = initial.remainingDue ?? initial.amountDue;
+    final payable = remaining > 0 ? remaining : initial.amountDue;
     _amountController = TextEditingController(
-      text: initial.paidAmount?.toStringAsFixed(0) ?? initial.amountDue.toStringAsFixed(0),
+      text: payable.toStringAsFixed(0),
     );
     _noteController = TextEditingController(text: initial.note ?? '');
-    _paymentDate = initial.paymentDate ?? DateTime.now();
+    _paymentDate = initial.paymentDate == null
+        ? DateTime.now()
+        : _clampDate(initial.paymentDate!, DateTime.now());
+  }
+
+  DateTime _clampDate(DateTime date, DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    final first = DateTime(now.year - 1, now.month, now.day);
+    final day = DateTime(date.year, date.month, date.day);
+    if (day.isAfter(today)) return today;
+    if (day.isBefore(first)) return first;
+    return day;
   }
 
   @override
@@ -46,11 +62,14 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final firstDate = DateTime(now.year - 1, now.month, now.day);
+    final current = _clampDate(_paymentDate ?? today, now);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _paymentDate ?? now,
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 1),
+      initialDate: current,
+      firstDate: firstDate,
+      lastDate: today,
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
@@ -66,17 +85,28 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: GoogleFonts.poppins()),
-        backgroundColor: Colors.red.shade400,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: GoogleFonts.poppins()),
+          backgroundColor: Colors.red.shade400,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      );
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    final base = widget.baseRecord;
+    final billId = base.billId;
+    if (billId == null) {
+      _showError('This bill cannot be paid right now. Please refresh and try again.');
+      return;
+    }
     final amountText = _amountController.text.trim();
     final amount = double.tryParse(amountText);
 
@@ -88,44 +118,66 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
       _showError('Amount must be greater than zero');
       return;
     }
-    if (amount > widget.baseRecord.amountDue * 2) {
-      _showError('Amount seems too high. Please check and try again');
+    final remaining = base.remainingDue ?? base.amountDue;
+    final maxPayable = remaining > 0 ? remaining : base.amountDue;
+    if (amount > maxPayable) {
+      _showError(
+        'Amount cannot exceed the remaining due of ${formatRupees(maxPayable)}',
+      );
+      return;
+    }
+
+    final date = _paymentDate ?? DateTime.now();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (DateTime(date.year, date.month, date.day).isAfter(today)) {
+      _showError('Payment date cannot be in the future');
       return;
     }
 
     FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
 
-    Future.delayed(const Duration(seconds: 2), () {
+    try {
+      final updated = await PaymentService.instance.submitPayment(
+        billId: billId,
+        method: PaymentMethod.cash,
+        amount: amount,
+        paymentDate: date,
+        note: _noteController.text.trim(),
+      );
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _submitted = true;
+        _submittedRecord = updated;
       });
-    });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await SessionManager.clear();
+        if (mounted) {
+          Navigator.pushNamedAndRemoveUntil(context, '/login', (r) => false);
+        }
+        return;
+      }
+      setState(() => _isLoading = false);
+      _showError(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showError('Unable to submit payment. Please try again.');
+    }
   }
 
-  void _done() {
-    final now = DateTime.now();
-    final result = widget.baseRecord.copyWith(
-      status: PaymentStatus.pendingVerification,
-      method: PaymentMethod.cash,
-      paidAmount: double.tryParse(_amountController.text.trim()),
-      paymentDate: _paymentDate,
-      note: _noteController.text.trim().isEmpty ? null : _noteController.text.trim(),
-      submittedAt: now,
-      verificationDate: null,
-      rejectionReason: null,
-      resubmissionReason: null,
-      receiptNumber: null,
-    );
-    Navigator.pop(context, result);
+  void _done(PaymentRecord record) {
+    Navigator.pop(context, record);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_submitted) {
-      return _buildConfirmation();
+    final submitted = _submittedRecord;
+    if (submitted != null) {
+      return _buildConfirmation(submitted);
     }
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -247,6 +299,8 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
 
   Widget _buildFormCard() {
     final base = widget.baseRecord;
+    final remaining = base.remainingDue ?? base.amountDue;
+    final dueLabel = formatRupees(remaining > 0 ? remaining : base.amountDue);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -271,7 +325,7 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
               borderRadius: BorderRadius.circular(10),
             ),
             child: Text(
-              '${base.monthLabel} Rent \u2022 Due ${base.amountDueLabel}',
+              '${base.monthLabel} Rent \u2022 Due $dueLabel',
               style: GoogleFonts.poppins(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w500,
@@ -448,7 +502,9 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
     );
   }
 
-  Widget _buildConfirmation() {
+  Widget _buildConfirmation(PaymentRecord record) {
+    final paidAmount = record.paidAmount ?? record.amountDue;
+    final paidDate = record.paymentDate ?? _paymentDate ?? DateTime.now();
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -504,14 +560,17 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
                   children: [
                     _summaryRow(
                       'Amount',
-                      '\u20B9${_amountController.text.trim()}',
+                      formatRupees(paidAmount),
                       highlight: true,
                     ),
-                    _summaryRow('Payment Date', formatDateLabel(_paymentDate!)),
-                    _summaryRow('Method', 'Cash Payment'),
+                    _summaryRow('Payment Date', formatDateLabel(paidDate)),
+                    _summaryRow(
+                      'Method',
+                      record.method?.label ?? PaymentMethod.cash.label,
+                    ),
                     _summaryRow(
                       'Status',
-                      'Pending Verification',
+                      record.status.label,
                       statusColor: AppColors.warning,
                       bold: true,
                     ),
@@ -523,7 +582,7 @@ class _CashPaymentScreenState extends State<CashPaymentScreen> {
                 width: double.infinity,
                 height: 55,
                 child: ElevatedButton(
-                  onPressed: _done,
+                  onPressed: () => _done(record),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
